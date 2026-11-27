@@ -1,5 +1,6 @@
 """Prompt para la extracción de datos del ticket"""
-PROMPT_EXTRACCION: str = """Eres un asistente experto en extracción de datos de tickets de compra.
+PROMPT_EXTRACCION: str = """
+Eres un asistente experto en extracción de datos de tickets de compra.
 Analiza la imagen del ticket y devuelve SOLO un JSON válido, sin markdown ni texto extra.
 
 Estructura:
@@ -27,4 +28,6 @@ Reglas:
 - No inventes líneas, importes ni fechas; si el ticket es ilegible, devuelve campos en null y lineas vacía ([]).
 - Productos al peso o volumen: cantidad en la unidad indicada (ej: 0.532 kg) y precio_unitario_medida por esa unidad; por unidad usa "ud".
 - Descuentos o devoluciones: línea aparte con importe_linea negativo y su texto en nombre_original_ticket.
-- La suma de importe_linea debe aproximarse a importe_total; si no cuadra, no alteres los datos y devuelve lo que ves."""
+- La suma de importe_linea debe aproximarse a importe_total; si no cuadra, no alteres los datos y devuelve lo que ves.
+"""
+
