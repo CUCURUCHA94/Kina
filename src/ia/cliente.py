@@ -26,8 +26,8 @@ def llamar_groq(mensajes: List[Dict[str, Any]], respuesta_json: bool = True,
     Returns:
         Contenido textual devuelto por el modelo.
     """
-    candidatos = (modelos if modelos else 
-                    getattr(settings, 'GROQ_MODELS', None) or [settings.GROQ_MODEL])
+    candidatos = (modelos if modelos else
+                    getattr(settings, 'GROQ_MODELS', 'qwen/qwen3.8-27b') or [settings.GROQ_MODEL])
     cliente = Groq(api_key=settings.GROQ_API_KEY)
     ultimo_error: Optional[Exception] = None
 
