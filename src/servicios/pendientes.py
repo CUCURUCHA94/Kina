@@ -8,12 +8,14 @@ from src.database.catalogo import (
     insertar_categoria,
     insertar_producto,
     insertar_alias,
+    listar_categorias,
 )
 from src.database.transacciones import (
     listar_lineas_pendientes,
     asignar_producto_a_lineas,
 )
 from src.servicios.normalizacion import normalizar_texto
+from src.ia.clasificacion import clasificar_lineas
 from src.utils.logger import logger_personalizado
 
 #----| Logger personalizado
@@ -109,4 +111,92 @@ def resolver_linea(
         'id_producto': id_producto,
         'id_alias': id_alias,
         'lineas_asignadas': lineas_asignadas,
+    }
+
+
+#----| Clasificar y resolver líneas pendientes en lote
+def clasificar_pendientes(limite: int = 100) -> Dict[str, int]:
+    """Clasifica y resuelve líneas pendientes agrupando por establecimiento y nombre normalizado.
+
+    Args:
+        limite: Número máximo de líneas pendientes a procesar.
+    Returns:
+        Dict con grupos_procesados, lineas_asignadas, grupos_fallidos.
+    """
+    #Paso 1: listar líneas pendientes
+    lineas: List[Dict[str, Any]] = listar_lineas_pendientes(limite)
+    if not lineas:
+        logger.info('[PENDIENTES] --> no hay líneas pendientes para clasificar')
+        return {'grupos_procesados': 0, 'lineas_asignadas': 0, 'grupos_fallidos': 0}
+
+    #Paso 2: agrupar por (id_establecimiento, normalizar_texto(nombre_original_ticket))
+    grupos: Dict[tuple, List[Dict[str, Any]]] = {}
+    for linea in lineas:
+        id_est = linea.get('id_establecimiento')
+        nombre_orig = str(linea.get('nombre_original_ticket') or '')
+        clave_norm = normalizar_texto(nombre_orig)
+        clave_grupo = (id_est, clave_norm)
+        if clave_grupo not in grupos:
+            grupos[clave_grupo] = []
+        grupos[clave_grupo].append(linea)
+
+    #Paso 3: preparar líneas representativas para la IA (una por grupo)
+    lineas_ia: List[Dict[str, Any]] = []
+    for idx, (clave_grupo, lineas_grupo) in enumerate(grupos.items()):
+        primera = lineas_grupo[0]
+        lineas_ia.append({
+            'indice': idx,
+            'nombre_original_ticket': primera.get('nombre_original_ticket', ''),
+            'unidad_medida': primera.get('unidad_medida'),
+        })
+
+    #Paso 4: obtener categorías y clasificar
+    categorias_db: List[Dict[str, Any]] = listar_categorias()
+    nombres_categorias: List[str] = [cat['nombre'] for cat in categorias_db]
+
+    try:
+        propuestas: List[Dict[str, Any]] = clasificar_lineas(lineas_ia, nombres_categorias)
+    except Exception as e:
+        logger.error('[PENDIENTES] --> error en clasificar_lineas: %s', e)
+        return {'grupos_procesados': 0, 'lineas_asignadas': 0, 'grupos_fallidos': len(grupos)}
+
+    #Paso 5: resolver cada propuesta para su grupo
+    grupos_procesados = 0
+    lineas_asignadas_total = 0
+    grupos_fallidos = 0
+
+    for propuesta in propuestas:
+        idx = propuesta.get('indice')
+        if idx is None or idx >= len(list(grupos.keys())):
+            logger.warning('[PENDIENTES] --> índice de propuesta inválido: %s', idx)
+            continue
+        clave_grupo = list(grupos.keys())[idx]
+        lineas_grupo = grupos[clave_grupo]
+        id_est = clave_grupo[0]
+
+        try:
+            resultado = resolver_linea(
+                id_linea=lineas_grupo[0]['id_linea'],
+                id_establecimiento=id_est,
+                nombre_original=lineas_grupo[0]['nombre_original_ticket'],
+                nombre_producto=propuesta['nombre_estandar'],
+                unidad_base=propuesta['unidad_base'],
+                nombre_categoria=propuesta['categoria'],
+                verificado=False,
+                origen='ia',
+            )
+            lineas_asignadas_total += resultado.get('lineas_asignadas', 0)
+            grupos_procesados += 1
+        except Exception as e:
+            logger.error('[PENDIENTES] --> error resolviendo grupo %s: %s', clave_grupo, e)
+            grupos_fallidos += 1
+
+    logger.info(
+        '[PENDIENTES] --> grupos_procesados=%s lineas_asignadas=%s grupos_fallidos=%s',
+        grupos_procesados, lineas_asignadas_total, grupos_fallidos,
+    )
+    return {
+        'grupos_procesados': grupos_procesados,
+        'lineas_asignadas': lineas_asignadas_total,
+        'grupos_fallidos': grupos_fallidos,
     }
