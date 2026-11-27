@@ -32,7 +32,7 @@ def insertar_establecimiento(nombre: str, tipo: str) -> Optional[int]:
         RETURNING id_establecimiento;
     """
     sql_select = """
-        SELECT id_establecimiento FROM kina.Establcimientos WHERE nombre = %s;
+        SELECT id_establecimiento FROM kina.Establceimientos WHERE nombre = %s;
     """
     try:
         with gestionar_conexion() as conexion:
@@ -60,7 +60,7 @@ def buscar_establecimiento_por_nombre(nombre: str) -> Optional[int]:
         int|None: Id del establecimiento o None si no existe.
     """
     sql = """
-        SELECT id_establecimiento FROM kina.Establcimientos WHERE nombre = %s;
+        SELECT id_establecimiento FROM kina.Establecimientos WHERE nombre = %s;
     """
     try:
         with gestionar_conexion() as conexion:

@@ -102,3 +102,9 @@ def ejecutar_archivo_sql(ruta_sql: Path) -> None:
     with gestionar_conexion() as conexion:
         with conexion.cursor() as cursor:
             cursor.execute(contenido_sql)
+
+
+#----| Iniciar la base de datos
+def init_db() -> None:
+    """Inicializa esquemas y tablas base ejecutando scripts SQL en orden."""
+    ejecutar_archivo_sql(settings.SQL_DIR / 'schema.sql')

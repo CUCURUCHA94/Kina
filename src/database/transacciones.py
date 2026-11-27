@@ -5,7 +5,6 @@
 from typing import Optional, List, Dict, Any
 import logging
 from contextlib import contextmanager
-# pylint: disable=import-outside-toplevel
 #--| Mis imports
 from src.database.conexdb import gestionar_conexion
 from src.utils.logger import logger_personalizado
@@ -28,7 +27,7 @@ def _obtener_cursor(cursor: Optional[Any] = None):
                 yield cur
 
 #----| Existe ticket
-def existe_ticket(hash_ticket: Optional[str] = None) -> bool:
+def existe_ticket(hash_ticket: Optional[str]) -> bool:
     """Comprueba si un ticket con el hash dado está registrado.
 
     Returns:
@@ -117,7 +116,7 @@ def asignar_producto_a_linea( id_linea: int, id_producto: Optional[int],
     try:
         with _obtener_cursor(cursor) as cur:
             cur.execute(sql, (id_producto, id_alias, id_linea))
-            return True
+            return cur.rowcount > 0
     except Exception as e:
         logger.error('[ASIGNAR_PRODUCTO_LINEA] --> error: %s', e)
         raise
@@ -159,7 +158,7 @@ def obtener_transacciones(fecha_desde: str, fecha_hasta: str,
     base_sql = """
         SELECT id_transaccion, fecha_hora, id_establecimiento, id_categoria, importe_total, tiene_ticket, hash_ticket, origen
         FROM kina.transacciones
-        WHERE fecha_hora BETWEEN %s AND %s
+        WHERE fecha_hora >= %s AND fecha_hora < %s
     """
     params: List[Any] = [fecha_desde, fecha_hasta]
     if id_establecimiento is not None:
