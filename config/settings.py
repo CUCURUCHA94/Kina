@@ -32,7 +32,7 @@ class Settings:
     #----| Variables PostgresSQL
     DB_HOST: str = os.getenv('DB_HOST', 'localhost')
     DB_PORT: int = int(os.getenv('DB_PORT', '5432'))
-    DB_NAME: str = os.getenv('DB_NAME', 'canciones_db')
+    DB_NAME: str = os.getenv('DB_NAME', 'kina')
     DB_USER: str = os.getenv('DB_USER', 'postgres')
     DB_PASSWORD: str = os.getenv('DB_PASSWORD', '')
 
@@ -43,6 +43,12 @@ class Settings:
     #----| Modelos IA
     GROQ_API_KEY: str = os.getenv('GROQ_API_KEY', '')
     GROQ_MODEL: str = os.getenv('GROQ_MODEL', 'qwen/qwen3.8-27b')
+    GEMINI_API_KEY: str = os.getenv('GEMINI_API_KEY', '')
+    GEMINI_MODEL: str = os.getenv('GEMINI_MODEL', 'gemini-3.8-flash')
+    GEMINI_MODELS: list[str] = [
+        m.strip() for m in os.getenv('GEMINI_MODELS', '').split(',')
+        if m.strip()
+    ] or [GEMINI_MODEL]
 
 
     #----| Entorno

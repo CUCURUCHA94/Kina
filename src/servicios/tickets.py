@@ -113,23 +113,30 @@ def procesar_ticket(imagen_base64: str) -> Dict[str, Any]:
                 )
                 importe_linea: float = float(linea.get('importe_linea') or 0.0)
 
+                if importe_linea < 0:
+                    suma_lineas += importe_linea
+                    logger.info(
+                        '[TICKETS] --> descuento (%s: %s) restado del total',
+                        nombre_original, importe_linea,
+                    )
+                    continue
+
                 #Paso 5: buscar producto (solo si importe no es negativo)
                 id_producto: Optional[int] = None
                 id_alias: Optional[int] = None
 
-                if importe_linea >= 0:
-                    nombre_norm: str = normalizar_texto(nombre_original)
-                    coincidencia: Optional[Tuple[int, int]] = (
-                        buscar_producto_por_alias(
-                            nombre_norm, id_establecimiento,
-                        )
+                nombre_norm: str = normalizar_texto(nombre_original)
+                coincidencia: Optional[Tuple[int, int]] = (
+                    buscar_producto_por_alias(
+                        nombre_norm, id_establecimiento,
                     )
-                    if coincidencia is not None:
-                        id_producto, id_alias = coincidencia
-                    else:
-                        lineas_sin_producto += 1
-                    if unidad_medida is None:
-                        lineas_sin_medida += 1
+                )
+                if coincidencia is not None:
+                    id_producto, id_alias = coincidencia
+                else:
+                    lineas_sin_producto += 1
+                if unidad_medida is None:
+                    lineas_sin_medida += 1
 
                 insertar_linea(
                     id_transaccion=id_transaccion,
