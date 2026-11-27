@@ -1,1 +1,170 @@
-# tickets placeholder
+"""Servicio de procesamiento de tickets de compra"""
+## -- ## -- ## -- ## --| IMPORT|-- ## -- ## -- ## -- ##
+#--| Librerias Python
+from datetime import datetime
+import hashlib
+import logging
+from typing import Any, Dict, List, Optional, Tuple
+#--| Mis imports
+from src.database.conexdb import gestionar_conexion
+from src.database.establecimientos import insertar_establecimiento
+from src.database.transacciones import (
+    existe_ticket,
+    insertar_linea,
+    insertar_transaccion,
+)
+from src.database.catalogo import buscar_producto_por_alias
+from src.ia.extraccion import extraer_ticket
+from src.servicios.normalizacion import normalizar_texto
+from src.utils.logger import logger_personalizado
+
+#----| Logger personalizado
+logger: logging.Logger = logger_personalizado('sv-tickets', 'tickets.log')
+
+
+## -- ## -- ## -- ## --| FUNCIONES |-- ## -- ## -- ## -- ##
+#----| Procesar ticket
+def procesar_ticket(imagen_base64: str) -> Dict[str, Any]:
+    """Procesa la imagen de un ticket: extrae datos, persiste y clasifica líneas.
+
+    Args:
+        imagen_base64: Imagen del ticket codificada en base64 (JPEG o PNG).
+
+    Returns:
+        Dict con claves: id_transaccion, establecimiento, importe_total,
+        lineas_guardadas, lineas_sin_producto, lineas_sin_medida, descuadre.
+        Si es duplicado devuelve {'duplicado': True}.
+
+    Raises:
+        ValueError: Si la extracción devuelve datos inválidos.
+    """
+    #Paso 1: comprobar duplicado por hash sha256 antes de extraer
+    hash_ticket: str = hashlib.sha256(imagen_base64.encode('utf-8')).hexdigest()
+    if existe_ticket(hash_ticket):
+        logger.warning(
+            '[TICKETS] --> ticket duplicado detectado: %s', hash_ticket,
+        )
+        return {'duplicado': True}
+
+    #Paso 2: extraer datos del ticket
+    logger.info('[TICKETS] --> inicio extraccion de ticket')
+    datos_ticket: Dict[str, Any] = extraer_ticket(imagen_base64)
+
+    #Paso 3: obtener id del establecimiento
+    nombre_establecimiento: str = (
+        str(datos_ticket.get('establecimiento') or '').strip() or 'desconocido'
+    )
+    tipo_establecimiento: str = str(
+        datos_ticket.get('tipo_establecimiento') or 'otros',
+    )
+    id_establecimiento: Optional[int] = insertar_establecimiento(
+        nombre_establecimiento,
+        tipo_establecimiento,
+    )
+    logger.info('[TICKETS] --> establecimiento id: %s', id_establecimiento)
+
+    #Paso 4: insertar transaccion y lineas en una sola conexion
+    importe_total: float = float(datos_ticket.get('importe_total') or 0.0)
+    lineas_ticket: List[Dict[str, Any]] = datos_ticket.get('lineas') or []
+    fecha_raw: Optional[str] = datos_ticket.get('fecha_hora')
+    fecha_hora: Optional[datetime] = None
+    if fecha_raw:
+        try:
+            fecha_hora = datetime.fromisoformat(fecha_raw)
+        except ValueError:
+            logger.warning(
+                '[TICKETS] --> fecha_hora invalida (%s), usando NOW()',
+                fecha_raw,
+            )
+
+    id_transaccion: int
+    lineas_guardadas: int = 0
+    lineas_sin_producto: int = 0
+    lineas_sin_medida: int = 0
+    suma_lineas: float = 0.0
+
+    with gestionar_conexion() as conexion:
+        with conexion.cursor() as cursor:
+            id_transaccion = insertar_transaccion(
+                importe_total=importe_total,
+                id_establecimiento=id_establecimiento,  # type: ignore[arg-type]
+                id_categoria=None,
+                tiene_ticket=True,
+                hash_ticket=hash_ticket,
+                origen='ticket',
+                fecha_hora=fecha_hora,
+                cursor=cursor,
+            )
+            logger.info(
+                '[TICKETS] --> transaccion insertada id: %s', id_transaccion,
+            )
+
+            for linea in lineas_ticket:
+                nombre_original: str = str(
+                    linea.get('nombre_original_ticket') or '',
+                )
+                cantidad_raw = linea.get('cantidad')
+                cantidad: float = (
+                    float(cantidad_raw) if cantidad_raw is not None else 1.0
+                )
+                unidad_medida: Optional[str] = linea.get('unidad_medida')
+                precio_unitario: Optional[float] = linea.get(
+                    'precio_unitario_medida',
+                )
+                importe_linea: float = float(linea.get('importe_linea') or 0.0)
+
+                #Paso 5: buscar producto (solo si importe no es negativo)
+                id_producto: Optional[int] = None
+                id_alias: Optional[int] = None
+
+                if importe_linea >= 0:
+                    nombre_norm: str = normalizar_texto(nombre_original)
+                    coincidencia: Optional[Tuple[int, int]] = (
+                        buscar_producto_por_alias(
+                            nombre_norm, id_establecimiento,
+                        )
+                    )
+                    if coincidencia is not None:
+                        id_producto, id_alias = coincidencia
+                    else:
+                        lineas_sin_producto += 1
+                    if unidad_medida is None:
+                        lineas_sin_medida += 1
+
+                insertar_linea(
+                    id_transaccion=id_transaccion,
+                    id_producto=id_producto,
+                    id_alias=id_alias,
+                    nombre_original_ticket=nombre_original,
+                    cantidad=cantidad,
+                    unidad_medida=unidad_medida,
+                    precio_unitario_medida=precio_unitario,
+                    importe_linea=importe_linea,
+                    cursor=cursor,
+                )
+                lineas_guardadas += 1
+                suma_lineas += importe_linea
+
+    #Paso 6: comprobar cuadre de importes
+    diferencia: float = abs(suma_lineas - importe_total)
+    descuadre: float = round(diferencia, 2) if diferencia > 0.02 else 0.0
+    if descuadre:
+        logger.warning(
+            '[TICKETS] --> descuadre detectado: total=%s suma=%s diff=%s',
+            importe_total, suma_lineas, descuadre,
+        )
+
+    logger.info(
+        '[TICKETS] --> ticket procesado: %s lineas, %s sin producto',
+        lineas_guardadas, lineas_sin_producto,
+    )
+
+    return {
+        'id_transaccion': id_transaccion,
+        'establecimiento': nombre_establecimiento,
+        'importe_total': importe_total,
+        'lineas_guardadas': lineas_guardadas,
+        'lineas_sin_producto': lineas_sin_producto,
+        'lineas_sin_medida': lineas_sin_medida,
+        'descuadre': descuadre,
+    }
