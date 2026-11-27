@@ -1,8 +1,8 @@
 #Añadidos
-.agents
 .goosehints
 .gooseignore
 pyproject.toml
+GEMINI.md
 
 # Byte-compiled / optimized / DLL files
 __pycache__/

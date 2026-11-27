@@ -1,3 +1,4 @@
+CREATE SCHEMA IF NOT EXISTS kina;
 --| #--#--# CATEGORIAS #--#--# |--
 CREATE TABLE kina.Categorias (
     id_categoria SERIAL PRIMARY KEY,
@@ -17,6 +18,7 @@ CREATE TABLE kina.Productos (
     nombre_estandar VARCHAR(150) UNIQUE NOT NULL,
     id_categoria INT,
     verificado BOOLEAN NOT NULL DEFAULT FALSE, --FALSE = creado por la IA, pendiente de revisar
+    unidad_base VARCHAR(10) CHECK (unidad_base IN ('kg', 'l', 'ud')) NOT NULL,
     FOREIGN KEY (id_categoria) REFERENCES kina.Categorias(id_categoria) ON DELETE SET NULL
 );
 
@@ -25,7 +27,7 @@ CREATE TABLE kina.Alias_Productos (
     id_alias SERIAL PRIMARY KEY,
     id_producto INT NOT NULL,
     id_establecimiento INT, --NULL = vale para cualquier establecimiento
-    texto_normalizado VARCHAR(255) NOT NULL,
+    alias VARCHAR(255) NOT NULL,
     origen VARCHAR(10) NOT NULL DEFAULT 'ia',
     confianza NUMERIC(3, 2),
     verificado BOOLEAN NOT NULL DEFAULT FALSE,
@@ -34,6 +36,7 @@ CREATE TABLE kina.Alias_Productos (
     FOREIGN KEY (id_producto) REFERENCES kina.Productos(id_producto) ON DELETE CASCADE,
     FOREIGN KEY (id_establecimiento) REFERENCES kina.Establecimientos(id_establecimiento) ON DELETE CASCADE,
     CHECK (origen IN ('ia', 'manual')),
+    CHECK (confianza BETWEEN 0 AND 1),
     UNIQUE NULLS NOT DISTINCT (id_establecimiento, texto_normalizado)
 );
 CREATE INDEX alias_pendientes ON kina.Alias_Productos (verificado) WHERE verificado = FALSE;
@@ -47,6 +50,7 @@ CREATE TABLE kina.Transacciones (
     importe_total NUMERIC(12, 2) NOT NULL,
     tiene_ticket BOOLEAN NOT NULL DEFAULT FALSE,
     hash_ticket VARCHAR(64), --para detectar el mismo ticket subido dos veces
+    origen VARCHAR(10) NOT NULL DEFAULT 'ticket' CHECK (origen IN ('ticket', 'manual')),
     FOREIGN KEY (id_establecimiento) REFERENCES kina.Establecimientos(id_establecimiento) ON DELETE RESTRICT,
     FOREIGN KEY (id_categoria) REFERENCES kina.Categorias(id_categoria) ON DELETE SET NULL,
     CHECK (importe_total >= 0)
@@ -64,9 +68,29 @@ CREATE TABLE kina.Lineas_Ticket (
     unidad_medida VARCHAR(20),
     precio_unitario_medida NUMERIC(10, 2),
     importe_linea NUMERIC(10, 2) NOT NULL,
+    CHECK (unidad_medida IN ('kg', 'g', 'l', 'ml', 'ud')),
     FOREIGN KEY (id_transaccion) REFERENCES kina.Transacciones(id_transaccion) ON DELETE CASCADE,
     FOREIGN KEY (id_producto) REFERENCES kina.Productos(id_producto) ON DELETE RESTRICT,
     FOREIGN KEY (id_alias) REFERENCES kina.Alias_Productos(id_alias) ON DELETE SET NULL,
     CHECK (importe_linea >= 0),
     CHECK (cantidad > 0)
 );
+
+--| #--#--# VISTAS #--#--# |--
+CREATE VIEW kina.v_ultimo_precio AS
+SELECT DISTINCT ON (l.id_producto, t.id_establecimiento)
+    l.id_producto, t.id_establecimiento, l.precio_unitario_medida, l.unidad_medida, t.fecha_hora
+FROM kina.Lineas_Ticket l
+JOIN kina.Transacciones t ON t.id_transaccion = l.id_transaccion
+WHERE l.id_producto IS NOT NULL AND l.precio_unitario_medida IS NOT NULL
+ORDER BY l.id_producto, t.id_establecimiento, t.fecha_hora DESC;
+
+--| #--#--# EXTENSIONES PARA BUSCAR SIMILITUD + INDICES#--#--# |--
+CREATE EXTENSION IF NOT EXISTS pg_trgm;
+CREATE INDEX alias_texto_trgm ON kina.Alias_Productos USING gin (texto_normalizado gin_trgm_ops);
+CREATE INDEX lineas_transaccion ON kina.Lineas_Ticket (id_transaccion);
+CREATE INDEX lineas_producto ON kina.Lineas_Ticket (id_producto);
+CREATE INDEX transacciones_fecha ON kina.Transacciones (fecha_hora);
+CREATE INDEX transacciones_establecimiento ON kina.Transacciones (id_establecimiento);
+CREATE UNIQUE INDEX productos_nombre_unico ON kina.Productos (lower(nombre_estandar));
+CREATE UNIQUE INDEX categorias_nombre_unico ON kina.Categorias (lower(nombre));
