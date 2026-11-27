@@ -26,13 +26,13 @@ def insertar_establecimiento(nombre: str, tipo: str) -> Optional[int]:
         logger.warning('[ESTABLECIMIENTO] --> Datos incompletos')
         return None
     sql_insert = """
-        INSERT INTO kina.Establecimientos (nombre, tipo)
+        INSERT INTO kina.establecimientos (nombre, tipo)
         VALUES (%s, %s)
         ON CONFLICT (nombre) DO NOTHING
         RETURNING id_establecimiento;
     """
     sql_select = """
-        SELECT id_establecimiento FROM kina.Establceimientos WHERE nombre = %s;
+        SELECT id_establecimiento FROM kina.establecimientos WHERE nombre = %s;
     """
     try:
         with gestionar_conexion() as conexion:
@@ -60,7 +60,7 @@ def buscar_establecimiento_por_nombre(nombre: str) -> Optional[int]:
         int|None: Id del establecimiento o None si no existe.
     """
     sql = """
-        SELECT id_establecimiento FROM kina.Establecimientos WHERE nombre = %s;
+        SELECT id_establecimiento FROM kina.establecimientos WHERE nombre = %s;
     """
     try:
         with gestionar_conexion() as conexion:

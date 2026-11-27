@@ -42,7 +42,7 @@ class Settings:
 
     #----| Modelos IA
     GROQ_API_KEY: str = os.getenv('GROQ_API_KEY', '')
-    GROQ_MODEL: str = os.getenv('GROQ_MODEL', 'llama3-8b-8192')
+    GROQ_MODEL: str = os.getenv('GROQ_MODEL', 'qwen/qwen3.8-27b')
 
 
     #----| Entorno

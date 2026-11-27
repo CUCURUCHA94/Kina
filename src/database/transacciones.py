@@ -2,6 +2,7 @@
 
 ## -- ## -- ## -- ## --| IMPORT|-- ## -- ## -- ## -- ##
 #--| Librerias Python
+from datetime import datetime
 from typing import Optional, List, Dict, Any
 import logging
 from contextlib import contextmanager
@@ -48,18 +49,23 @@ def existe_ticket(hash_ticket: Optional[str]) -> bool:
 def insertar_transaccion(importe_total: float, id_establecimiento: int,
                         id_categoria: Optional[int], tiene_ticket: bool,
                         hash_ticket: Optional[str], origen: str,
+                        fecha_hora: Optional[datetime] = None,
                         cursor: Optional[Any] = None,) -> int:
-    """Inserta una transacción y devuelve su id."""
+    """Inserta una transacción y devuelve su id.
+
+    Si se proporciona `fecha_hora`, se usa ese valor; si es None, se usa NOW().
+    Si `cursor` se provee, se reutiliza sin commit.
+    """
 
     sql = """
         INSERT INTO kina.transacciones
         (fecha_hora, id_establecimiento, id_categoria, importe_total, tiene_ticket, hash_ticket, origen)
-        VALUES (NOW(), %s, %s, %s, %s, %s, %s)
+        VALUES (COALESCE(%s, NOW()), %s, %s, %s, %s, %s, %s)
         RETURNING id_transaccion;
     """
     try:
         with _obtener_cursor(cursor) as cur:
-            cur.execute(sql, (id_establecimiento, id_categoria, importe_total, 
+            cur.execute(sql, (fecha_hora, id_establecimiento, id_categoria, importe_total,
                                 tiene_ticket, hash_ticket, origen))
             fila = cur.fetchone()
             if fila is None:

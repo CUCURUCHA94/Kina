@@ -2,7 +2,7 @@
 
 ## -- ## -- ## -- ## --| IMPORT|-- ## -- ## -- ## -- ##
 #--| Librerias Python
-from typing import Optional
+from typing import Optional, Tuple
 import logging
 #--| Mis imports
 from src.database.conexdb import gestionar_conexion
@@ -117,8 +117,9 @@ def insertar_alias(id_producto: int, alias: str,
 
 #----| Buscar producto por alias
 def buscar_producto_por_alias(
-        alias: str, id_establecimiento: Optional[int]) -> Optional[int]:
-    """Busca el id de producto asociado a un alias.
+        alias: str,
+        id_establecimiento: Optional[int]) -> Optional[Tuple[int, int]]:
+    """Busca el id de producto y el id de alias asociados a un alias.
 
     Primero intenta un alias específico del establecimiento y, si no
     encuentra nada, busca un alias genérico (id_establecimiento IS NULL).
@@ -127,14 +128,15 @@ def buscar_producto_por_alias(
         alias: Texto del alias a buscar.
         id_establecimiento: Id del establecimiento (puede ser None).
     Returns:
-        int|None: Id del producto o None si no existe.
+        tuple[int, int]|None: Tupla `(id_producto, id_alias)` o None si no
+        existe.
     """
     sql_specific = """
-        SELECT id_producto FROM kina.Alias_Productos
+        SELECT id_producto, id_alias FROM kina.Alias_Productos
         WHERE alias = %s AND id_establecimiento = %s;
     """
     sql_generic = """
-        SELECT id_producto FROM kina.Alias_Productos
+        SELECT id_producto, id_alias FROM kina.Alias_Productos
         WHERE alias = %s AND id_establecimiento IS NULL;
     """
     try:
@@ -143,10 +145,10 @@ def buscar_producto_por_alias(
                 cursor.execute(sql_specific, (alias, id_establecimiento))
                 fila = cursor.fetchone()
                 if fila:
-                    return fila[0]
+                    return (fila[0], fila[1])
                 cursor.execute(sql_generic, (alias, ))
                 fila = cursor.fetchone()
-                return fila[0] if fila else None
+                return (fila[0], fila[1]) if fila else None
     except Exception as e:
         logger.error('[CATALOGO] --> Error al buscar alias: %s', e)
         raise

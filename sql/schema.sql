@@ -3,7 +3,7 @@ CREATE SCHEMA IF NOT EXISTS logs;
 CREATE SCHEMA IF NOT EXISTS kina;
 
 --| #--#--# LOGS #--#--# |--
-CREATE TABLE IF NOT EXISTS IF NOT EXISTS logs.logs (
+CREATE TABLE IF NOT EXISTS logs.logs (
     id_log BIGSERIAL PRIMARY KEY,
     fecha_creacion TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
     nivel VARCHAR(20) NOT NULL,
@@ -52,9 +52,9 @@ CREATE TABLE IF NOT EXISTS kina.Alias_Productos (
     FOREIGN KEY (id_establecimiento) REFERENCES kina.Establecimientos(id_establecimiento) ON DELETE CASCADE,
     CHECK (origen IN ('ia', 'manual')),
     CHECK (confianza BETWEEN 0 AND 1),
-    UNIQUE NULLS NOT DISTINCT (id_establecimiento, alias)
+    UNIQUE NULLS DISTINCT (id_establecimiento, alias)
 );
-CREATE INDEX alias_pendientes ON kina.Alias_Productos (verificado) WHERE verificado = FALSE;
+CREATE INDEX IF NOT EXISTS alias_pendientes ON kina.Alias_Productos (verificado) WHERE verificado = FALSE;
 
 --| #--#--# TRANSACCIONES #--#--# |--
 CREATE TABLE IF NOT EXISTS kina.Transacciones (
@@ -70,7 +70,7 @@ CREATE TABLE IF NOT EXISTS kina.Transacciones (
     FOREIGN KEY (id_categoria) REFERENCES kina.Categorias(id_categoria) ON DELETE SET NULL,
     CHECK (importe_total >= 0)
 );
-CREATE UNIQUE INDEX ticket_duplicado ON kina.Transacciones (hash_ticket) WHERE hash_ticket IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS ticket_duplicado ON kina.Transacciones (hash_ticket) WHERE hash_ticket IS NOT NULL;
 
 --| #--#--# LINEAS TICKET #--#--# |--
 CREATE TABLE IF NOT EXISTS kina.Lineas_Ticket (
@@ -92,7 +92,7 @@ CREATE TABLE IF NOT EXISTS kina.Lineas_Ticket (
 );
 
 --| #--#--# VISTAS #--#--# |--
-CREATE VIEW kina.v_ultimo_precio AS
+CREATE OR REPLACE VIEW kina.v_ultimo_precio AS
 SELECT DISTINCT ON (l.id_producto, t.id_establecimiento)
     l.id_producto, t.id_establecimiento, l.precio_unitario_medida, l.unidad_medida, t.fecha_hora
 FROM kina.Lineas_Ticket l
