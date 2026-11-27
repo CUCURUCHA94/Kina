@@ -41,7 +41,6 @@ class Settings:
     TELEGRAM_USER_ID: int = int(os.getenv('TELEGRAM_USER_ID', '0'))
 
     #----| Modelos IA
-    # Groq API variables
     GROQ_API_KEY: str = os.getenv('GROQ_API_KEY', '')
     GROQ_MODEL: str = os.getenv('GROQ_MODEL', 'llama3-8b-8192')
 
