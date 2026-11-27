@@ -77,7 +77,9 @@ class Settings:
         'TELEGRAM_USER_ID': TELEGRAM_USER_ID,
     }
     _faltantes = [n for n, v in _obligatorias.items()
-                    if v is None or (isinstance(v, str) and not v.strip() and n != 'DB_PASSWORD')]
+                    if v is None
+                    or (isinstance(v, str) and not v.strip())
+                    or (n == 'TELEGRAM_USER_ID' and v == 0)]
     if _faltantes:
         raise SystemExit('Faltan variables en el .env: ' +
                             ', '.join(_faltantes))

@@ -10,6 +10,7 @@ from src.database.conexdb import gestionar_conexion
 from src.database.establecimientos import insertar_establecimiento
 from src.database.transacciones import (
     existe_ticket,
+    existe_transaccion,
     insertar_linea,
     insertar_transaccion,
 )
@@ -33,7 +34,7 @@ def procesar_ticket(imagen_base64: str) -> Dict[str, Any]:
     Returns:
         Dict con claves: id_transaccion, establecimiento, importe_total,
         lineas_guardadas, lineas_sin_producto, lineas_sin_medida, descuadre.
-        Si es duplicado devuelve {'duplicado': True}.
+        Si es duplicado devuelve {'duplicado': True, 'aviso': ...}.
 
     Raises:
         ValueError: Si la extracción devuelve datos inválidos.
@@ -44,7 +45,10 @@ def procesar_ticket(imagen_base64: str) -> Dict[str, Any]:
         logger.warning(
             '[TICKETS] --> ticket duplicado detectado: %s', hash_ticket,
         )
-        return {'duplicado': True}
+        return {
+            'duplicado': True,
+            'aviso': 'Este ticket ya fue procesado anteriormente.',
+        }
 
     #Paso 2: extraer datos del ticket
     logger.info('[TICKETS] --> inicio extraccion de ticket')
@@ -52,7 +56,8 @@ def procesar_ticket(imagen_base64: str) -> Dict[str, Any]:
 
     #Paso 3: obtener id del establecimiento
     nombre_establecimiento: str = (
-        str(datos_ticket.get('establecimiento') or '').strip() or 'desconocido'
+        str(datos_ticket.get('establecimiento') or '').strip().lower()
+        or 'desconocido'
     )
     tipo_establecimiento: str = str(
         datos_ticket.get('tipo_establecimiento') or 'otros',
@@ -76,6 +81,21 @@ def procesar_ticket(imagen_base64: str) -> Dict[str, Any]:
                 '[TICKETS] --> fecha_hora invalida (%s), usando NOW()',
                 fecha_raw,
             )
+
+    if existe_transaccion(
+            id_establecimiento,  # type: ignore[arg-type]
+            fecha_hora,
+            importe_total):
+        logger.warning(
+            '[TICKETS] --> transacción duplicada por establecimiento, fecha e importe',
+        )
+        return {
+            'duplicado': True,
+            'aviso': (
+                'Ya existe una transacción de este establecimiento con '
+                'la misma fecha e importe.'
+            ),
+        }
 
     id_transaccion: int
     lineas_guardadas: int = 0

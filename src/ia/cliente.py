@@ -78,7 +78,7 @@ def llamar_modeloia(mensajes: List[Dict[str, Any]], respuesta_json: bool = True,
     if prompt_texto:
         contents.append(prompt_texto)
 
-    config_args: Dict[str, Any] = {}
+    config_args: Dict[str, Any] = {'temperature': 0}
     if respuesta_json:
         config_args['response_mime_type'] = 'application/json'
     config = types.GenerateContentConfig(**config_args) if config_args else None

@@ -22,7 +22,8 @@ def insertar_establecimiento(nombre: str, tipo: str) -> Optional[int]:
     Returns:
         int|None: Id del establecimiento o None si falla.
     """
-    if not nombre or not tipo:
+    nombre_normalizado: str = nombre.strip().lower()
+    if not nombre_normalizado or not tipo:
         logger.warning('[ESTABLECIMIENTO] --> Datos incompletos')
         return None
     sql_insert = """
@@ -37,10 +38,10 @@ def insertar_establecimiento(nombre: str, tipo: str) -> Optional[int]:
     try:
         with gestionar_conexion() as conexion:
             with conexion.cursor() as cursor:
-                cursor.execute(sql_insert, (nombre, tipo))
+                cursor.execute(sql_insert, (nombre_normalizado, tipo))
                 fila = cursor.fetchone()
                 if fila is None:
-                    cursor.execute(sql_select, (nombre,))
+                    cursor.execute(sql_select, (nombre_normalizado,))
                     fila = cursor.fetchone()
                 if fila is None:
                     logger.error('[ESTABLECIMIENTO] --> ID del establecimiento no devuelto')
@@ -59,13 +60,16 @@ def buscar_establecimiento_por_nombre(nombre: str) -> Optional[int]:
     Returns:
         int|None: Id del establecimiento o None si no existe.
     """
+    nombre_normalizado: str = nombre.strip().lower()
+    if not nombre_normalizado:
+        return None
     sql = """
         SELECT id_establecimiento FROM kina.establecimientos WHERE nombre = %s;
     """
     try:
         with gestionar_conexion() as conexion:
             with conexion.cursor() as cursor:
-                cursor.execute(sql, (nombre,))
+                cursor.execute(sql, (nombre_normalizado,))
                 fila = cursor.fetchone()
                 return fila[0] if fila else None
     except Exception as e:

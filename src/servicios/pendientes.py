@@ -238,13 +238,14 @@ def reasignar_alias(id_alias: int, id_producto_nuevo: int) -> Dict[str, Any]:
                 cursor.execute(sql_lineas, (id_alias,))
                 filas = cursor.fetchall()
                 ids_lineas: List[int] = [f[0] for f in filas]
-        lineas_reasignadas: int = 0
-        if ids_lineas:
-            lineas_reasignadas = asignar_producto_a_lineas(
-                ids_lineas=ids_lineas,
-                id_producto=id_producto_nuevo,
-                id_alias=id_alias,
-            )
+                lineas_reasignadas: int = 0
+                if ids_lineas:
+                    lineas_reasignadas = asignar_producto_a_lineas(
+                        ids_lineas=ids_lineas,
+                        id_producto=id_producto_nuevo,
+                        id_alias=id_alias,
+                        cursor=cursor,
+                    )
         logger.info(
             '[PENDIENTES] --> alias %s reasignado a producto %s, %s lineas afectadas',
             id_alias, id_producto_nuevo, lineas_reasignadas,

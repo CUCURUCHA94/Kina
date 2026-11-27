@@ -45,6 +45,36 @@ def existe_ticket(hash_ticket: Optional[str]) -> bool:
         logger.error('[EXISTE_TICKET] --> error: %s', e)
         raise
 
+#----| Existe transacción por establecimiento, fecha e importe
+def existe_transaccion(
+        id_establecimiento: int,
+        fecha_hora: Optional[datetime],
+        importe_total: float) -> bool:
+    """Comprueba si ya existe una transacción con los mismos datos del ticket.
+
+    Args:
+        id_establecimiento: Id del establecimiento.
+        fecha_hora: Fecha y hora del ticket; si es None, usa la hora actual.
+        importe_total: Importe total del ticket.
+    Returns:
+        True si existe una transacción coincidente.
+    """
+    sql = """
+        SELECT 1
+        FROM kina.transacciones
+        WHERE id_establecimiento = %s
+            AND fecha_hora = COALESCE(%s, NOW())
+            AND importe_total = %s
+        LIMIT 1;
+    """
+    try:
+        with _obtener_cursor() as cur:
+            cur.execute(sql, (id_establecimiento, fecha_hora, importe_total))
+            return cur.fetchone() is not None
+    except Exception as e:
+        logger.error('[EXISTE_TRANSACCION] --> error: %s', e)
+        raise
+
 #----| Insertar transaccion
 def insertar_transaccion(importe_total: float, id_establecimiento: int,
                         id_categoria: Optional[int], tiene_ticket: bool,

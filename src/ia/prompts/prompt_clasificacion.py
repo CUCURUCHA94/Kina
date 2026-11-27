@@ -13,8 +13,8 @@ Entrada (ejemplo):
   ],
   "categorias": ["lacteos", "panaderia", "frutas", "carne"],
   "productos_existentes": [
-    {"id_producto": 1, "nombre_estandar": "leche semidesnatada", "unidad_base": "l"},
-    {"id_producto": 2, "nombre_estandar": "pan barra", "unidad_base": "ud"}
+    {"nombre": "leche semidesnatada", "unidad_base": "l"},
+    {"nombre": "pan barra", "unidad_base": "ud"}
   ]
 }
 
@@ -28,7 +28,7 @@ Salida esperada:
 
 Reglas:
 - nombre_estandar: si la línea corresponde a uno de los productos en "productos_existentes",
-  usa su nombre_estandar EXACTO (copia literal del campo). Solo crea uno nuevo si ninguno encaja.
+  usa su nombre EXACTO (copia literal del campo). Solo crea uno nuevo si ninguno encaja.
 - Si creas un nombre nuevo: nombre genérico y corto, en minúsculas, sin marca ni formato
   salvo que sea relevante (ej. "aceite oliva virgen extra" sí, "aceite marca X" no).
 - categoria: una de las existentes en "categorias"; si ninguna encaja, propón un nombre
