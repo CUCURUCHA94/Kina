@@ -1,242 +1,145 @@
-"""Módulo de acceso a datos de transacciones y líneas bajo el esquema kina"""
+import pytest
+from unittest.mock import patch, MagicMock
 
-## -- ## -- ## -- ## --| IMPORT|-- ## -- ## -- ## -- ##
-#--| Librerias Python
-from typing import Optional, List, Dict, Any
-import logging
-#--| Terceros
-#--| Mis imports
-from src.database.conexdb import gestionar_conexion
-from src.utils.logger import logger_personalizado
+from src.servicios.catalogo import (
+    insertar_categoria,
+    insertar_producto,
+    insertar_alias,
+    buscar_producto_por_alias,
+)
 
-#----| Logger personalizado
-logger: logging.Logger = logger_personalizado('transacciones', 'transacciones.log')
+class MockCursor:
+    """Cursor that records executed SQL and allows fake fetch results."""
+    def __init__(self):
+        self.executed: list[tuple[str, tuple | None]] = []
+        self.fetchone_result = None
+        self.fetchall_result = None
+        self._execute_side_effect = None
 
+    def execute(self, sql, params=None):
+        # Allow custom side‑effect (used in alias fallback test)
+        if self._execute_side_effect:
+            self._execute_side_effect(sql, params)
+        else:
+            self.executed.append((sql, params))
+        # Simulate INSERT ... RETURNING id
+        if sql.strip().upper().startswith('INSERT') and 'RETURNING ID' in sql.upper():
+            self.fetchone_result = (123,)
 
-## -- ## -- ## -- ## --| FUNCIONES|-- ## -- ## -- ## -- ##
-#----| Existe ticket
-def existe_ticket(hash_ticket: str) -> bool:
-    """Comprueba si un ticket con el hash dado está registrado.
+    def fetchone(self):
+        return self.fetchone_result
 
-    Args:
-        hash_ticket: Hash único del ticket.
+    def fetchall(self):
+        return self.fetchall_result
 
-    Returns:
-        True si existe, False en caso contrario.
-    """
-    sql = 'SELECT 1 FROM kina.Transacciones WHERE hash_ticket = %s;'
-    try:
-        with gestionar_conexion() as conexion:
-            with conexion.cursor() as cursor:
-                cursor.execute(sql, (hash_ticket,))
-                return cursor.fetchone() is not None
-    except Exception as e:
-        logger.error('[EXISTE_TICKET] --> error: %s', e)
-        raise
+    def close(self):
+        pass
 
+    def set_execute_side_effect(self, func):
+        self._execute_side_effect = func
 
-#----| Insertar transaccion
-def insertar_transaccion(
-    importe_total: float,
-    id_establecimiento: int,
-    id_categoria: Optional[int],
-    tiene_ticket: bool,
-    hash_ticket: str,
-    origen: str,
-) -> int:
-    """Inserta una transacción y devuelve su id.
+@pytest.fixture
+def mock_db():
+    """Patch ``gestionarConexion`` to return a mock connection/cursor pair."""
+    mock_cursor = MockCursor()
+    mock_conn = MagicMock()
+    # context‑manager protocol for ``with gestionarConexion() as conn``
+    mock_conn.__enter__.return_value = mock_conn
+    mock_conn.__exit__.return_value = None
+    # ``with conn.cursor() as cur``
+    mock_conn.cursor.return_value.__enter__.return_value = mock_cursor
+    with patch('src.db.conexdb.gestionarConexion', return_value=mock_conn):
+        yield mock_cursor
 
-    Args:
-        importe_total: Importe total del ticket o gasto.
-        id_establecimiento: Identificador del establecimiento.
-        id_categoria: Identificador de categoría o None.
-        tiene_ticket: Indica si tiene ticket asociado.
-        hash_ticket: Hash del ticket.
-        origen: Origen del registro.
+# ---------------------------------------------------------------------------
+# insertar_categoria
+# ---------------------------------------------------------------------------
 
-    Returns:
-        Identificador de la transacción creada.
-    """
-    sql = """
-        INSERT INTO kina.Transacciones
-        (fecha_hora, id_establecimiento, id_categoria, importe_total,
-         tiene_ticket, hash_ticket, origen)
-        VALUES (NOW(), %s, %s, %s, %s, %s, %s)
-        RETURNING id_transaccion;
-    """
-    params = (
-        id_establecimiento,
-        id_categoria,
-        importe_total,
-        tiene_ticket,
-        hash_ticket,
-        origen,
-    )
-    try:
-        with gestionar_conexion() as conexion:
-            with conexion.cursor() as cursor:
-                cursor.execute(sql, params)
-                fila = cursor.fetchone()
-                if fila is None:
-                    raise RuntimeError('Fallo al obtener id_transaccion')
-                return int(fila[0])
-    except Exception as e:
-        logger.error('[INSERTAR_TRANSACCION] --> error: %s', e)
-        raise
+def test_insertar_categoria_nombre_vacio_retorna_none(mock_db):
+    assert insertar_categoria('') is None
+    assert mock_db.executed == []
 
+def test_insertar_categoria_exitoso(mock_db):
+    assert insertar_categoria('Bebidas') == 123
+    sql, params = mock_db.executed[0]
+    assert 'INSERT INTO bot_telegram.categorias' in sql.lower()
+    assert params == ('Bebidas',)
 
-#----| Insertar linea
-def insertar_linea(
-    id_transaccion: int,
-    id_producto: Optional[int],
-    id_alias: Optional[int],
-    nombre_original_ticket: str,
-    cantidad: float,
-    unidad_medida: Optional[str],
-    precio_unitario_medida: Optional[float],
-    importe_linea: float,
-) -> int:
-    """Inserta una línea y devuelve su id.
+# ---------------------------------------------------------------------------
+# insertar_producto
+# ---------------------------------------------------------------------------
 
-    Args:
-        id_transaccion: Identificador de la transacción padre.
-        id_producto: Identificador de producto o None.
-        id_alias: Identificador de alias o None.
-        nombre_original_ticket: Nombre tal como aparece en el ticket.
-        cantidad: Cantidad de la línea.
-        unidad_medida: Unidad de medida o None.
-        precio_unitario_medida: Precio por unidad de medida o None.
-        importe_linea: Importe de la línea.
+def test_insertar_producto_existente_retorna_id(mock_db):
+    # Simular que el SELECT devuelve una fila
+    mock_db.fetchone_result = (42,)
+    assert insertar_producto('Coca Cola', categoria_id=1) == 42
+    sql, params = mock_db.executed[0]
+    assert 'SELECT id FROM bot_telegram.productos' in sql.lower()
+    assert params == ('coca cola',)
 
-    Returns:
-        Identificador de la línea creada.
-    """
-    sql = """
-        INSERT INTO kina.Lineas_Ticket
-        (id_transaccion, id_producto, id_alias, nombre_original_ticket,
-         cantidad, unidad_medida, precio_unitario_medida, importe_linea)
-        VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
-        RETURNING id_linea;
-    """
-    params = (
-        id_transaccion,
-        id_producto,
-        id_alias,
-        nombre_original_ticket,
-        cantidad,
-        unidad_medida,
-        precio_unitario_medida,
-        importe_linea,
-    )
-    try:
-        with gestionar_conexion() as conexion:
-            with conexion.cursor() as cursor:
-                cursor.execute(sql, params)
-                fila = cursor.fetchone()
-                if fila is None:
-                    raise RuntimeError('Fallo al obtener id_linea')
-                return int(fila[0])
-    except Exception as e:
-        logger.error('[INSERTAR_LINEA] --> error: %s', e)
-        raise
+def test_insertar_producto_nuevo(mock_db):
+    mock_db.fetchone_result = None  # No existe producto previo
+    assert insertar_producto('Agua', categoria_id=2) == 123
+    assert len(mock_db.executed) == 2
+    select_sql, select_params = mock_db.executed[0]
+    insert_sql, insert_params = mock_db.executed[1]
+    assert 'SELECT id FROM bot_telegram.productos' in select_sql.lower()
+    assert select_params == ('agua',)
+    assert 'INSERT INTO bot_telegram.productos' in insert_sql.lower()
+    # Los parámetros del INSERT deben ser: nombre, verificado, origen, categoria_id
+    assert insert_params[0] == 'Agua'
+    assert insert_params[1] is False
+    assert insert_params[2] == 'ia'
+    assert insert_params[3] == 2
 
+# ---------------------------------------------------------------------------
+# insertar_alias
+# ---------------------------------------------------------------------------
 
-#----| Asignar producto a linea
-def asignar_producto_a_linea(
-    id_linea: int,
-    id_producto: Optional[int],
-    id_alias: Optional[int],
-) -> bool:
-    """Actualiza una línea asignando id_producto e id_alias.
+def test_insertar_alias_especifico_precede_generico(mock_db):
+    # Primer llamada: alias específico (id_establecimiento = 5)
+    mock_db.fetchone_result = None
+    assert insertar_alias('pizza', id_establecimiento=5, origen='ia') == 123
+    # Segunda llamada: alias genérico (id_establecimiento = None)
+    mock_db.fetchone_result = None
+    assert insertar_alias('pizza', id_establecimiento=None, origen='ia') == 123
+    # Se ejecutaron 4 statements (2 SELECT + 2 INSERT)
+    assert len(mock_db.executed) == 4
+    _, params_specific = mock_db.executed[0]
+    _, params_generic = mock_db.executed[2]
+    # El segundo parámetro corresponde a id_establecimiento
+    assert params_specific[1] == 5
+    assert params_generic[1] is None
 
-    Args:
-        id_linea: Identificador de la línea.
-        id_producto: Identificador del producto o None.
-        id_alias: Identificador del alias o None.
+# ---------------------------------------------------------------------------
+# buscar_producto_por_alias
+# ---------------------------------------------------------------------------
 
-    Returns:
-        True si la actualización se realizó correctamente.
-    """
-    sql = """
-        UPDATE kina.Lineas_Ticket
-        SET id_producto = %s, id_alias = %s
-        WHERE id_linea = %s;
-    """
-    try:
-        with gestionar_conexion() as conexion:
-            with conexion.cursor() as cursor:
-                cursor.execute(sql, (id_producto, id_alias, id_linea))
-                return True
-    except Exception as e:
-        logger.error('[ASIGNAR_PRODUCTO_LINEA] --> error: %s', e)
-        raise
+def test_buscar_producto_por_alias_prioriza_establecimiento_especifico(mock_db):
+    mock_db.fetchone_result = ('ProductoX',)
+    assert buscar_producto_por_alias('taco', id_establecimiento=10) == 'ProductoX'
+    sql, params = mock_db.executed[0]
+    assert 'where a.id_establecimiento = %s' in sql.lower()
+    assert params[0] == 'taco'
+    assert params[1] == 10
 
-
-#----| Listar lineas sin producto
-def listar_lineas_sin_producto(limite: int = 100) -> List[Dict[str, Any]]:
-    """Devuelve líneas donde id_producto e id_alias son NULL.
-
-    Args:
-        limite: Número máximo de filas a devolver.
-
-    Returns:
-        Lista de diccionarios con los campos de la línea.
-    """
-    sql = """
-        SELECT id_linea, id_transaccion, nombre_original_ticket, cantidad,
-                unidad_medida, precio_unitario_medida, importe_linea
-        FROM kina.Lineas_Ticket
-        WHERE id_producto IS NULL AND id_alias IS NULL
-        LIMIT %s;
-    """
-    try:
-        with gestionar_conexion() as conexion:
-            with conexion.cursor() as cursor:
-                cursor.execute(sql, (limite,))
-                cols = [desc[0] for desc in (cursor.description or [])]
-                if not cols:
-                    return []
-                return [dict(zip(cols, fila)) for fila in cursor.fetchall()]
-    except Exception as e:
-        logger.error('[LISTAR_LINEAS_SIN_PRODUCTO] --> error: %s', e)
-        raise
-
-
-#----| Obtener transacciones
-def obtener_transacciones(
-    fecha_desde: str,
-    fecha_hasta: str,
-    id_establecimiento: Optional[int] = None,
-) -> List[Dict[str, Any]]:
-    """Obtiene transacciones en rango de fechas, opcionalmente filtradas.
-
-    Args:
-        fecha_desde: Fecha inicial del rango.
-        fecha_hasta: Fecha final del rango.
-        id_establecimiento: Identificador del establecimiento o None.
-
-    Returns:
-        Lista de diccionarios con las transacciones.
-    """
-    sql = """
-        SELECT id_transaccion, fecha_hora, id_establecimiento, id_categoria,
-               importe_total, tiene_ticket, hash_ticket, origen
-        FROM kina.Transacciones
-        WHERE fecha_hora BETWEEN %s AND %s
-    """
-    params: List[Any] = [fecha_desde, fecha_hasta]
-    if id_establecimiento is not None:
-        sql += ' AND id_establecimiento = %s'
-        params.append(id_establecimiento)
-    sql += ';'
-    try:
-        with gestionar_conexion() as conexion:
-            with conexion.cursor() as cursor:
-                cursor.execute(sql, tuple(params))
-                cols = [desc[0] for desc in (cursor.description or [])]
-                if not cols:
-                    return []
-                return [dict(zip(cols, fila)) for fila in cursor.fetchall()]
-    except Exception as e:
-        logger.error('[OBTENER_TRANSACCIONES] --> error: %s', e)
-        raise
+def test_buscar_producto_por_alias_fallback_generico(mock_db):
+    # Simular que la primera consulta (específica) no devuelve nada
+    # y la segunda (genérica) sí devuelve un producto.
+    def side_effect(sql, params=None):
+        mock_db.executed.append((sql, params))
+        if 'id_establecimiento = %s' in sql.lower():
+            mock_db.fetchone_result = None
+        elif 'id_establecimiento IS NULL' in sql.lower():
+            mock_db.fetchone_result = ('GenProducto',)
+    mock_db.set_execute_side_effect(side_effect)
+    result = buscar_producto_por_alias('sopa', id_establecimiento=3)
+    assert result == 'GenProducto'
+    # Deben haberse ejecutado dos consultas
+    assert len(mock_db.executed) == 2
+    first_sql, first_params = mock_db.executed[0]
+    second_sql, second_params = mock_db.executed[1]
+    assert 'id_establecimiento = %s' in first_sql.lower()
+    assert 'id_establecimiento is null' in second_sql.lower()
+    assert first_params[0] == 'sopa'
+    assert second_params[0] == 'sopa'

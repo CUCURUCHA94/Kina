@@ -182,3 +182,63 @@ def obtener_transacciones(fecha_desde: str, fecha_hasta: str,
     except Exception as e:
         logger.error('[OBTENER_TRANSACCIONES] --> error: %s', e)
         raise
+
+
+#----| Listar líneas pendientes (sin producto asignado)
+def listar_lineas_pendientes(limite: int = 200) -> List[Dict[str, Any]]:
+    """Devuelve líneas sin id_producto, con id_establecimiento de la transacción.
+
+    Returns:
+        List[Dict]: Lista con id_linea, nombre_original_ticket, cantidad,
+                    unidad_medida, importe_linea, id_establecimiento.
+    """
+    sql = """
+        SELECT lt.id_linea, lt.nombre_original_ticket, lt.cantidad, lt.unidad_medida,
+                lt.importe_linea, t.id_establecimiento
+        FROM kina.lineas_ticket lt
+        JOIN kina.transacciones t ON lt.id_transaccion = t.id_transaccion
+        WHERE lt.id_producto IS NULL
+        ORDER BY lt.id_linea
+        LIMIT %s;
+    """
+    try:
+        with _obtener_cursor() as cur:
+            cur.execute(sql, (limite,))
+            if cur.description is None:
+                return []
+            cols = [desc[0] for desc in cur.description]
+            resultados = [dict(zip(cols, fila)) for fila in cur.fetchall()]
+            return resultados
+    except Exception as e:
+        logger.error('[LISTAR_LINEAS_PENDIENTES] --> error: %s', e)
+        raise
+
+
+#----| Asignar producto a múltiples líneas
+def asignar_producto_a_lineas(ids_lineas: List[int], id_producto: int,
+                                id_alias: Optional[int],
+                                cursor: Optional[Any] = None) -> int:
+    """Actualiza múltiples líneas asignando id_producto e id_alias.
+
+    Args:
+        ids_lineas: Lista de ids de línea a actualizar.
+        id_producto: Id del producto a asignar.
+        id_alias: Id del alias (puede ser None).
+        cursor: Cursor opcional para reutilizar transacción.
+    Returns:
+        int: Número de filas modificadas.
+    """
+    if not ids_lineas:
+        return 0
+    sql = """
+        UPDATE kina.lineas_ticket
+        SET id_producto = %s, id_alias = %s
+        WHERE id_linea = ANY(%s);
+    """
+    try:
+        with _obtener_cursor(cursor) as cur:
+            cur.execute(sql, (id_producto, id_alias, ids_lineas))
+            return cur.rowcount
+    except Exception as e:
+        logger.error('[ASIGNAR_PRODUCTO_A_LINEAS] --> error: %s', e)
+        raise

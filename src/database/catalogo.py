@@ -2,14 +2,29 @@
 
 ## -- ## -- ## -- ## --| IMPORT|-- ## -- ## -- ## -- ##
 #--| Librerias Python
-from typing import Optional, Tuple
+from typing import Optional, Tuple, List, Dict, Any
 import logging
+from contextlib import contextmanager
 #--| Mis imports
 from src.database.conexdb import gestionar_conexion
 from src.utils.logger import logger_personalizado
 
 #----| Logger personalizado
 logger: logging.Logger = logger_personalizado('sv-catalogo', 'catalogo.log')
+
+## -- ## -- ## -- ## --| HELPERS|-- ## -- ## -- ## -- ##
+#----| Helper: obtener cursor
+@contextmanager
+def _obtener_cursor(cursor: Optional[Any] = None):
+    """
+    Yield un cursor; si no se pasa uno, abre conexión y cursor.
+    """
+    if cursor is not None:
+        yield cursor
+    else:
+        with gestionar_conexion() as conexion:
+            with conexion.cursor() as cur:
+                yield cur
 
 
 ## -- ## -- ## -- ## --| FUNCIONES|-- ## -- ## -- ## -- ##
@@ -47,13 +62,15 @@ def insertar_categoria(nombre_categoria: str) -> Optional[int]:
 
 #----| Insertar producto
 def insertar_producto(nombre_estandar: str, unidad_base: str,
-                        id_categoria: Optional[int]) -> Optional[int]:
+                        id_categoria: Optional[int],
+                        cursor: Optional[Any] = None) -> Optional[int]:
     """Inserta un producto; si ya existe, devuelve su id.
 
     Args:
         nombre_estandar: Nombre limpio del producto.
         unidad_base: Unidad base del producto.
         id_categoria: Id de categoría (puede ser None).
+        cursor: Cursor opcional para reutilizar transacción.
     Returns:
         int|None: Id del producto o None si falla.
     """
@@ -70,18 +87,17 @@ def insertar_producto(nombre_estandar: str, unidad_base: str,
         SELECT id_producto FROM kina.Productos WHERE nombre_estandar = %s;
     """
     try:
-        with gestionar_conexion() as conexion:
-            with conexion.cursor() as cursor:
-                cursor.execute(sql_insert,
-                                (nombre_estandar, unidad_base, id_categoria))
-                fila = cursor.fetchone()
-                if fila is None:
-                    cursor.execute(sql_select, (nombre_estandar, ))
-                    fila = cursor.fetchone()
-                if fila is None:
-                    logger.error('[CATALOGO] --> ID de producto no devuelto')
-                    raise RuntimeError('Fallo al obtener id producto')
-                return fila[0]
+        with _obtener_cursor(cursor) as cur:
+            cur.execute(sql_insert,
+                         (nombre_estandar, unidad_base, id_categoria))
+            fila = cur.fetchone()
+            if fila is None:
+                cur.execute(sql_select, (nombre_estandar, ))
+                fila = cur.fetchone()
+            if fila is None:
+                logger.error('[CATALOGO] --> ID de producto no devuelto')
+                raise RuntimeError('Fallo al obtener id producto')
+            return fila[0]
     except Exception as e:
         logger.error('[CATALOGO] --> Error al insertar producto: %s', e)
         raise
@@ -90,8 +106,9 @@ def insertar_producto(nombre_estandar: str, unidad_base: str,
 #----| Insertar alias de producto
 def insertar_alias(id_producto: int, alias: str,
                     id_establecimiento: Optional[int], confianza: float,
-                    verificado: bool) -> None:
-    """Asocia un alias a un producto; si ya existe, no hace nada.
+                    verificado: bool, origen: str = 'ia',
+                    cursor: Optional[Any] = None) -> Optional[int]:
+    """Asocia un alias a un producto; si ya existe, devuelve su id_alias.
 
     Args:
         id_producto: Id del producto.
@@ -99,17 +116,34 @@ def insertar_alias(id_producto: int, alias: str,
         id_establecimiento: Id del establecimiento (puede ser None).
         confianza: Nivel de confianza (0‑1).
         verificado: Marca si el alias está verificado.
+        origen: Origen del alias ('ia' o 'manual').
+        cursor: Cursor opcional para reutilizar transacción.
+    Returns:
+        int|None: Id del alias insertado o recuperado, None si falla.
     """
-    sql = """
-        INSERT INTO kina.Alias_Productos (id_producto, alias, id_establecimiento, confianza, verificado)
-        VALUES (%s, %s, %s, %s, %s)
-        ON CONFLICT DO NOTHING;
+    sql_insert = """
+        INSERT INTO kina.Alias_Productos (id_producto, alias, id_establecimiento, confianza, verificado, origen)
+        VALUES (%s, %s, %s, %s, %s, %s)
+        ON CONFLICT DO NOTHING
+        RETURNING id_alias;
+    """
+    sql_select = """
+        SELECT id_alias FROM kina.Alias_Productos
+        WHERE id_producto = %s AND alias = %s
+          AND (id_establecimiento = %s OR (id_establecimiento IS NULL AND %s IS NULL));
     """
     try:
-        with gestionar_conexion() as conexion:
-            with conexion.cursor() as cursor:
-                cursor.execute(sql, (id_producto, alias, id_establecimiento,
-                                    confianza, verificado))
+        with _obtener_cursor(cursor) as cur:
+            cur.execute(sql_insert, (id_producto, alias, id_establecimiento,
+                                        confianza, verificado, origen))
+            fila = cur.fetchone()
+            if fila is None:
+                cur.execute(sql_select, (id_producto, alias, id_establecimiento, id_establecimiento))
+                fila = cur.fetchone()
+            if fila is None:
+                logger.error('[CATALOGO] --> ID de alias no devuelto')
+                raise RuntimeError('Fallo al obtener id alias')
+            return fila[0]
     except Exception as e:
         logger.error('[CATALOGO] --> Error al insertar alias: %s', e)
         raise
@@ -140,15 +174,38 @@ def buscar_producto_por_alias(
         WHERE alias = %s AND id_establecimiento IS NULL;
     """
     try:
-        with gestionar_conexion() as conexion:
-            with conexion.cursor() as cursor:
-                cursor.execute(sql_specific, (alias, id_establecimiento))
-                fila = cursor.fetchone()
-                if fila:
-                    return (fila[0], fila[1])
-                cursor.execute(sql_generic, (alias, ))
-                fila = cursor.fetchone()
-                return (fila[0], fila[1]) if fila else None
+        with _obtener_cursor() as cur:
+            cur.execute(sql_specific, (alias, id_establecimiento))
+            fila = cur.fetchone()
+            if fila:
+                return (fila[0], fila[1])
+            cur.execute(sql_generic, (alias, ))
+            fila = cur.fetchone()
+            return (fila[0], fila[1]) if fila else None
     except Exception as e:
         logger.error('[CATALOGO] --> Error al buscar alias: %s', e)
+        raise
+
+
+#----| Listar categorías
+def listar_categorias() -> List[Dict[str, Any]]:
+    """Devuelve todas las categorías con id y nombre.
+
+    Returns:
+        List[Dict]: Lista de diccionarios con id_categoria y nombre.
+    """
+    sql = """
+        SELECT id_categoria, nombre FROM kina.Categorias
+        ORDER BY id_categoria;
+    """
+    try:
+        with _obtener_cursor() as cur:
+            cur.execute(sql)
+            if cur.description is None:
+                return []
+            cols = [desc[0] for desc in cur.description]
+            resultados = [dict(zip(cols, fila)) for fila in cur.fetchall()]
+            return resultados
+    except Exception as e:
+        logger.error('[CATALOGO] --> Error al listar categorías: %s', e)
         raise

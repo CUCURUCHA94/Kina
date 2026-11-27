@@ -11,4 +11,4 @@ psycopg2-binary
 #----| Varios
 groq
 google
-google.genai
+google-genai
