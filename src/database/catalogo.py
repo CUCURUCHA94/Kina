@@ -130,7 +130,7 @@ def insertar_alias(id_producto: int, alias: str,
     sql_select = """
         SELECT id_alias FROM kina.Alias_Productos
         WHERE id_producto = %s AND alias = %s
-          AND (id_establecimiento = %s OR (id_establecimiento IS NULL AND %s IS NULL));
+            AND (id_establecimiento = %s OR (id_establecimiento IS NULL AND %s IS NULL));
     """
     try:
         with _obtener_cursor(cursor) as cur:
@@ -138,7 +138,8 @@ def insertar_alias(id_producto: int, alias: str,
                                         confianza, verificado, origen))
             fila = cur.fetchone()
             if fila is None:
-                cur.execute(sql_select, (id_producto, alias, id_establecimiento, id_establecimiento))
+                cur.execute(sql_select, (id_producto, alias, 
+                                            id_establecimiento, id_establecimiento))
                 fila = cur.fetchone()
             if fila is None:
                 logger.error('[CATALOGO] --> ID de alias no devuelto')
@@ -184,6 +185,53 @@ def buscar_producto_por_alias(
             return (fila[0], fila[1]) if fila else None
     except Exception as e:
         logger.error('[CATALOGO] --> Error al buscar alias: %s', e)
+        raise
+
+
+#----| Buscar producto por nombre estandar
+def buscar_producto_por_nombre(nombre_estandar: str) -> Optional[int]:
+    """Devuelve el id_producto para un nombre_estandar exacto, o None.
+
+    Args:
+        nombre_estandar: Nombre limpio del producto.
+    Returns:
+        int|None: Id del producto o None si no existe.
+    """
+    sql = """
+        SELECT id_producto FROM kina.Productos
+        WHERE nombre_estandar = %s;
+    """
+    try:
+        with _obtener_cursor() as cur:
+            cur.execute(sql, (nombre_estandar,))
+            fila = cur.fetchone()
+            return fila[0] if fila else None
+    except Exception as e:
+        logger.error('[CATALOGO] --> Error al buscar producto por nombre: %s', e)
+        raise
+
+
+#----| Listar productos
+def listar_productos() -> List[Dict[str, Any]]:
+    """Devuelve todos los productos con id, nombre y unidad_base.
+
+    Returns:
+        List[Dict]: Lista con id_producto, nombre_estandar, unidad_base.
+    """
+    sql = """
+        SELECT id_producto, nombre_estandar, unidad_base
+        FROM kina.Productos
+        ORDER BY id_producto;
+    """
+    try:
+        with _obtener_cursor() as cur:
+            cur.execute(sql)
+            if cur.description is None:
+                return []
+            cols = [desc[0] for desc in cur.description]
+            return [dict(zip(cols, fila)) for fila in cur.fetchall()]
+    except Exception as e:
+        logger.error('[CATALOGO] --> Error al listar productos: %s', e)
         raise
 
 

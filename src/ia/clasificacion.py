@@ -3,23 +3,30 @@
 #--| Librerias Python
 import json
 import logging
-from typing import Dict, List, Any
+from typing import Dict, List, Any, Optional
 #--| Mis imports
 from src.ia.cliente import llamar_modeloia
 from src.ia.prompts.prompt_clasificacion import PROMPT_CLASIFICACION
 from src.utils.logger import logger_personalizado
+from src.database.catalogo import listar_productos
 
 #----| Logger personalizado
 logger: logging.Logger = logger_personalizado('IA-clasif', 'clasificacion.log')
 
 ## -- ## -- ## -- ## --| FUNCIONES |-- ## -- ## -- ## -- ##
 #----| Clasificar líneas
-def clasificar_lineas(lineas: List[Dict[str, Any]], categorias: List[str]) -> List[Dict[str, Any]]:
+def clasificar_lineas(
+        lineas: List[Dict[str, Any]],
+        categorias: List[str],
+        productos_existentes: Optional[List[Dict[str, Any]]] = None,
+) -> List[Dict[str, Any]]:
     """Clasifica líneas de ticket en una sola llamada al modelo.
 
     Args:
         lineas: Lista de dicts con 'indice', 'nombre_original_ticket', 'unidad_medida'.
         categorias: Lista de nombres de categorías existentes.
+        productos_existentes: Lista de dicts con nombre y unidad_base; si es None,
+            se obtiene automáticamente desde listar_productos().
     Returns:
         Lista de dicts con 'indice', 'nombre_estandar', 'categoria', 'unidad_base'.
     Raises:
@@ -28,7 +35,26 @@ def clasificar_lineas(lineas: List[Dict[str, Any]], categorias: List[str]) -> Li
     if not lineas:
         return []
 
-    #Paso 1: preparar entrada para el prompt
+    #Paso 1: obtener productos existentes y preparar entrada para el prompt
+    if productos_existentes is None:
+        try:
+            productos_raw: List[Dict[str, Any]] = listar_productos()
+        except Exception as e:
+            logger.warning(
+                '[CLASIFICACION] --> no se pudieron listar productos (%s), usando lista vacía',e,)
+            productos_raw = []
+    else:
+        productos_raw = productos_existentes
+
+    lista_productos: List[Dict[str, Any]] = [
+        {
+            'nombre': prod.get('nombre') or prod.get('nombre_estandar', ''),
+            'unidad_base': prod.get('unidad_base'),
+        }
+        for prod in productos_raw
+        if isinstance(prod, dict)
+    ]
+
     entrada: Dict[str, Any] = {
         'lineas': [
             {
@@ -39,6 +65,7 @@ def clasificar_lineas(lineas: List[Dict[str, Any]], categorias: List[str]) -> Li
             for linea in lineas
         ],
         'categorias': categorias,
+        'productos_existentes': lista_productos,
     }
 
     mensajes: List[Dict[str, Any]] = [

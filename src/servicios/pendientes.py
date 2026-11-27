@@ -4,11 +4,14 @@
 import logging
 from typing import Dict, List, Optional, Any
 #--| Mis imports
+from src.database.conexdb import gestionar_conexion
 from src.database.catalogo import (
     insertar_categoria,
     insertar_producto,
     insertar_alias,
     listar_categorias,
+    listar_productos,
+    buscar_producto_por_nombre,
 )
 from src.database.transacciones import (
     listar_lineas_pendientes,
@@ -60,11 +63,15 @@ def resolver_linea(
 
     #Paso 2: crear o recuperar categoría y producto
     id_categoria: Optional[int] = insertar_categoria(nombre_categoria)
-    id_producto: Optional[int] = insertar_producto(
-        nombre_estandar=nombre_producto,
-        unidad_base=unidad_limpia,
-        id_categoria=id_categoria,
-    )
+    #Reutilizar producto existente si el nombre ya existe
+    nombre_limpio: str = nombre_producto.strip().lower()
+    id_producto: Optional[int] = buscar_producto_por_nombre(nombre_limpio)
+    if id_producto is None:
+        id_producto = insertar_producto(
+            nombre_estandar=nombre_limpio,
+            unidad_base=unidad_limpia,
+            id_categoria=id_categoria,
+        )
     if id_producto is None:
         logger.error('[PENDIENTES] --> no se pudo crear/recuperar producto')
         raise RuntimeError('Fallo al obtener id_producto')
@@ -150,12 +157,15 @@ def clasificar_pendientes(limite: int = 100) -> Dict[str, int]:
             'unidad_medida': primera.get('unidad_medida'),
         })
 
-    #Paso 4: obtener categorías y clasificar
+    #Paso 4: obtener categorías y productos existentes; clasificar
     categorias_db: List[Dict[str, Any]] = listar_categorias()
     nombres_categorias: List[str] = [cat['nombre'] for cat in categorias_db]
+    productos_db: List[Dict[str, Any]] = listar_productos()
 
     try:
-        propuestas: List[Dict[str, Any]] = clasificar_lineas(lineas_ia, nombres_categorias)
+        propuestas: List[Dict[str, Any]] = clasificar_lineas(
+            lineas_ia, nombres_categorias, productos_db,
+        )
     except Exception as e:
         logger.error('[PENDIENTES] --> error en clasificar_lineas: %s', e)
         return {'grupos_procesados': 0, 'lineas_asignadas': 0, 'grupos_fallidos': len(grupos)}
@@ -200,3 +210,46 @@ def clasificar_pendientes(limite: int = 100) -> Dict[str, int]:
         'lineas_asignadas': lineas_asignadas_total,
         'grupos_fallidos': grupos_fallidos,
     }
+
+
+#----| Reasignar alias a otro producto
+def reasignar_alias(id_alias: int, id_producto_nuevo: int) -> Dict[str, Any]:
+    """Cambia el producto de un alias y actualiza todas las líneas que lo usan.
+
+    Args:
+        id_alias: Id del alias a reasignar.
+        id_producto_nuevo: Id del producto destino.
+    Returns:
+        Dict con lineas_reasignadas.
+    """
+    sql_update_alias = """
+        UPDATE kina.Alias_Productos
+        SET id_producto = %s
+        WHERE id_alias = %s;
+    """
+    sql_lineas = """
+        SELECT id_linea FROM kina.lineas_ticket
+        WHERE id_alias = %s;
+    """
+    try:
+        with gestionar_conexion() as conexion:
+            with conexion.cursor() as cursor:
+                cursor.execute(sql_update_alias, (id_producto_nuevo, id_alias))
+                cursor.execute(sql_lineas, (id_alias,))
+                filas = cursor.fetchall()
+                ids_lineas: List[int] = [f[0] for f in filas]
+        lineas_reasignadas: int = 0
+        if ids_lineas:
+            lineas_reasignadas = asignar_producto_a_lineas(
+                ids_lineas=ids_lineas,
+                id_producto=id_producto_nuevo,
+                id_alias=id_alias,
+            )
+        logger.info(
+            '[PENDIENTES] --> alias %s reasignado a producto %s, %s lineas afectadas',
+            id_alias, id_producto_nuevo, lineas_reasignadas,
+        )
+        return {'lineas_reasignadas': lineas_reasignadas}
+    except Exception as e:
+        logger.error('[PENDIENTES] --> error en reasignar_alias: %s', e)
+        raise
