@@ -6,7 +6,7 @@ import json
 import logging
 #--| Mis imports
 from src.ia.prompts.prompt_extraccion import PROMPT_EXTRACCION
-from src.ia.cliente import llamar_modeloia
+from src.ia.cliente import llamar_gemini
 from src.utils.logger import logger_personalizado
 
 #----| Logger personalizado
@@ -65,7 +65,7 @@ def extraer_ticket(imagen_base64: str) -> Dict[str, Any]:
         },
     ]
 
-    respuesta_raw = llamar_modeloia(mensajes, respuesta_json=True)
+    respuesta_raw = llamar_gemini(mensajes, respuesta_json=True)
 
     try:
         datos: Dict[str, Any] = json.loads(respuesta_raw)

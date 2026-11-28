@@ -5,7 +5,7 @@ import json
 import logging
 from typing import Dict, List, Any, Optional
 #--| Mis imports
-from src.ia.cliente import llamar_modeloia
+from src.ia.cliente import llamar_groq
 from src.ia.prompts.prompt_clasificacion import PROMPT_CLASIFICACION
 from src.utils.logger import logger_personalizado
 from src.database.catalogo import listar_productos
@@ -74,7 +74,7 @@ def clasificar_lineas(
     ]
 
     #Paso 2: llamar al modelo
-    respuesta_raw: str = llamar_modeloia(mensajes, respuesta_json=True)
+    respuesta_raw: str = llamar_groq(mensajes, respuesta_json=True)
 
     #Paso 3: parsear y validar JSON
     try:

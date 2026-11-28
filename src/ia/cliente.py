@@ -1,4 +1,4 @@
-"""Cliente de comunicación con la API de Gemini (con respaldo de Groq comentado)."""
+"""Cliente de comunicación con la API de Gemini y Groq."""
 ## -- ## -- ## -- ## --| IMPORT|-- ## -- ## -- ## -- ##
 #--| Librerias Python
 import base64
@@ -7,16 +7,18 @@ import logging
 #--| Terceros
 from google import genai
 from google.genai import types
-# from groq import Groq
+from groq import Groq
 #--| Mis imports
 from config.settings import settings
 from src.utils.logger import logger_personalizado
 
 #----| Logger personalizado
+# pylint: disable=unused-argument
 logger: logging.Logger = logger_personalizado('IA', 'ia.log')
 
 
-def _extraer_texto_e_imagen(mensajes: List[Dict[str, Any]]) -> tuple[str, Optional[tuple[bytes, str]]]:
+def _extraer_texto_e_imagen(mensajes: List[Dict[str, Any]]
+                            ) -> tuple[str, Optional[tuple[bytes, str]]]:
     """Convierte la estructura de mensajes de chat en prompt de texto e imagen opcional."""
     partes_texto: List[str] = []
     imagen_data: Optional[tuple[bytes, str]] = None
@@ -48,9 +50,43 @@ def _extraer_texto_e_imagen(mensajes: List[Dict[str, Any]]) -> tuple[str, Option
     return '\n\n'.join(partes_texto), imagen_data
 
 
+def _reintentar_llamada(
+        cliente: Any,
+        llamada_fn: Any,
+        modelo: str,
+        logger_etiqueta: str) -> str:
+    """Ejecuta una llamada con reintentos y logging de errores.
+
+    Args:
+        cliente: Cliente de la API (Gemini o Groq).
+        llamada_fn: Función que realiza la llamada real.
+        modelo: Nombre del modelo para el log.
+        logger_etiqueta: Etiqueta para el logger (GEMINI/GROQ).
+    Returns:
+        Respuesta textual del modelo.
+    Raises:
+        Exception: La última excepción si fallan todos los intentos.
+    """
+    ultimo_error: Optional[Exception] = None
+
+    for intento in range(2):
+        try:
+            return llamada_fn()
+        except Exception as err:
+            ultimo_error = err
+            logger.error(
+                '[%s] --> Error en %s (intento %s): %s',
+                logger_etiqueta, modelo, intento + 1, err
+            )
+
+    if ultimo_error is not None:
+        raise ultimo_error
+    return ''
+
+
 ## -- ## -- ## -- ## --| FUNCIONES |-- ## -- ## -- ## -- ##
-#----| Llamar a Gemini (mantiene nombre llamar_groq por compatibilidad)
-def llamar_modeloia(mensajes: List[Dict[str, Any]], respuesta_json: bool = True,
+#----| Llamar a Gemini (mantiene nombre llamar_gemini para extracción de imágenes)
+def llamar_gemini(mensajes: List[Dict[str, Any]], respuesta_json: bool = True,
                 modelos: Optional[List[str]] = None) -> str:
     """Envia mensajes a Gemini probando una lista de modelos en orden.
 
@@ -83,52 +119,53 @@ def llamar_modeloia(mensajes: List[Dict[str, Any]], respuesta_json: bool = True,
         config_args['response_mime_type'] = 'application/json'
     config = types.GenerateContentConfig(**config_args) if config_args else None
 
-    ultimo_error: Optional[Exception] = None
-
     for modelo in candidatos:
-        for intento in range(2):
-            try:
-                resp = cliente.models.generate_content(
-                    model=modelo,
-                    contents=contents,
-                    config=config,
-                )
-                return resp.text or ''
-            except Exception as err:
-                ultimo_error = err
-                logger.error(
-                    '[GEMINI] --> Error en %s (intento %s): %s',
-                    modelo, intento + 1, err
-                )
+        def _llamar(modelo_actual: str = modelo) -> str:
+            resp = cliente.models.generate_content(
+                model=modelo_actual,
+                contents=contents,
+                config=config)
+            return resp.text or ''
 
-    if ultimo_error is not None:
-        raise ultimo_error
+        resultado = _reintentar_llamada(cliente, _llamar, modelo, 'GEMINI')
+        if resultado is not None:
+            return resultado
     return ''
 
 
-#----| Respaldo Groq (comentado)
-# def llamar_groq_legacy(mensajes: List[Dict[str, Any]], respuesta_json: bool = True,
-#                        modelos: Optional[List[str]] = None) -> str:
-#     candidatos = (modelos if modelos else
-#                     getattr(settings, 'GROQ_MODELS', None) or [settings.GROQ_MODEL])
-#     cliente = Groq(api_key=settings.GROQ_API_KEY)
-#     ultimo_error: Optional[Exception] = None
-#
-#     for modelo in candidatos:
-#         params: Dict[str, Any] = {'model': modelo, 'messages': mensajes}
-#         if respuesta_json:
-#             params['response_format'] = {'type': 'json_object'}
-#
-#         for intento in range(2):
-#             try:
-#                 resp = cliente.chat.completions.create(**params)
-#                 return resp.choices[0].message.content or ''
-#             except Exception as err:
-#                 ultimo_error = err
-#                 logger.error(
-#                     '[GROQ] --> Error en %s (intento %s): %s',
-#                     modelo, intento + 1, err)
-#
-#     if ultimo_error is not None:
-#         raise ultimo_error
-#     return ''
+#----| Llamar a Groq (solo texto, sin imágenes)
+def llamar_groq(mensajes: List[Dict[str, Any]], respuesta_json: bool = False,
+                modelos: Optional[List[str]] = None) -> str:
+    """Envia mensajes a Groq probando una lista de modelos en orden.
+
+    Args:
+        mensajes: Lista de mensajes con rol y contenido para el chat.
+        respuesta_json: Indica si se fuerza formato de respuesta JSON.
+        modelos: Lista ordenada de modelos; si es None usa settings.
+    Returns:
+        Contenido textual devuelto por el modelo.
+    """
+    modelo_por_defecto = getattr(settings, 'GROQ_MODEL', 'openai/gpt-oss-120b')
+    candidatos = (
+        modelos
+        if modelos
+        else getattr(settings, 'GROQ_MODELS', None) or [modelo_por_defecto]
+    )
+    cliente = Groq(api_key=settings.GROQ_API_KEY)
+
+    for modelo in candidatos:
+        def _llamar(modelo_actual: str = modelo) -> str:
+            params: Dict[str, Any] = {
+                'model': modelo_actual,
+                'messages': mensajes,
+                'temperature': 0,
+            }
+            if respuesta_json:
+                params['response_format'] = {'type': 'json_object'}
+            resp = cliente.chat.completions.create(**params)
+            return resp.choices[0].message.content or ''
+
+        resultado = _reintentar_llamada(cliente, _llamar, modelo, 'GROQ')
+        if resultado is not None:
+            return resultado
+    return ''

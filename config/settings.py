@@ -42,7 +42,11 @@ class Settings:
 
     #----| Modelos IA
     GROQ_API_KEY: str = os.getenv('GROQ_API_KEY', '')
-    GROQ_MODEL: str = os.getenv('GROQ_MODEL', 'qwen/qwen3.8-27b')
+    GROQ_MODEL: str = os.getenv('GROQ_MODEL', 'openai/gpt-oss-120b')
+    GROQ_MODELS: list[str] = [
+        m.strip() for m in os.getenv('GROQ_MODELS', '').split(',')
+        if m.strip()
+    ] or [GROQ_MODEL]
     GEMINI_API_KEY: str = os.getenv('GEMINI_API_KEY', '')
     GEMINI_MODEL: str = os.getenv('GEMINI_MODEL', 'gemini-3.8-flash')
     GEMINI_MODELS: list[str] = [
@@ -74,6 +78,8 @@ class Settings:
     _obligatorias = {
         'TELEGRAM_BOT_TOKEN': TELEGRAM_BOT_TOKEN,
         'TELEGRAM_USER_ID': TELEGRAM_USER_ID,
+        'GROQ_API_KEY': GROQ_API_KEY,
+        'GEMINI_API_KEY': GEMINI_API_KEY
     }
     _faltantes = [n for n, v in _obligatorias.items()
                     if v is None
