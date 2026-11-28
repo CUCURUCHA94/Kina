@@ -37,6 +37,7 @@ from src.servicios.tickets import procesar_ticket
 from src.utils.logger import logger_personalizado
 
 #----| Logger personalizado
+# pylint: disable=unused-argument
 logger: logging.Logger = logger_personalizado('bot-handler', 'handler.log')
 
 ## -- ## -- ## -- ## --| FUNCIONES|-- ## -- ## -- ## -- ##
@@ -178,11 +179,12 @@ async def cmd_verificado(
     if update.message is None:
         return
     mensaje_uso: str = 'Uso: /verificado alias 123 o /verificado producto 45'
-    if len(context.args) != 2 or context.args[0] not in ('alias', 'producto'):
+    args = context.args or []
+    if len(args) != 2 or args[0] not in ('alias', 'producto'):
         await update.message.reply_text(mensaje_uso)
         return
     try:
-        id_item: int = int(context.args[1])
+        id_item: int = int(args[1])
         if id_item <= 0:
             raise ValueError('El identificador debe ser positivo')
     except ValueError:
@@ -190,15 +192,15 @@ async def cmd_verificado(
         return
     try:
         verificado: bool = await asyncio.to_thread(
-            marcar_verificado, context.args[0], id_item,
+            marcar_verificado, args[0], id_item,
         )
         if verificado:
             await update.message.reply_text(
-                f'{context.args[0].capitalize()} {id_item} marcado como verificado.'
+                f'{args[0].capitalize()} {id_item} marcado como verificado.'
             )
         else:
             await update.message.reply_text(
-                f'No se encontró {context.args[0]} {id_item}.'
+                f'No se encontró {args[0]} {id_item}.'
             )
     except Exception:
         logger.exception('[BOT] Error al marcar elemento como verificado')
@@ -217,11 +219,12 @@ async def cmd_gasto(
         return
     if update.message is None:
         return
-    if len(context.args) > 1:
+    args = context.args or []
+    if len(args) > 1:
         await update.message.reply_text('Uso: /gasto [meses]')
         return
     try:
-        meses: int = int(context.args[0]) if context.args else 6
+        meses: int = int(args[0]) if args else 6
         if meses <= 0:
             raise ValueError('El número de meses debe ser positivo')
     except ValueError:
@@ -283,8 +286,11 @@ async def cmd_categorias(
     try:
         graficos = importlib.import_module('src.bot.graficos')
         imagen: Any = await asyncio.to_thread(
-            graficos.grafico_gasto_por_categoria, filas,
-        )
+                graficos.grafico_gasto_por_categoria,
+                filas,
+                fecha_desde.isoformat(),
+                hoy.isoformat(),
+            )
         if imagen:
             await update.message.reply_photo(photo=imagen)
     except ModuleNotFoundError as error:
@@ -329,7 +335,10 @@ async def cmd_establecimientos(
     try:
         graficos = importlib.import_module('src.bot.graficos')
         imagen: Any = await asyncio.to_thread(
-            graficos.grafico_gasto_por_establecimiento, filas,
+            graficos.grafico_gasto_por_establecimiento,
+            filas,
+            fecha_desde.isoformat(),
+            hoy.isoformat(),
         )
         if imagen:
             await update.message.reply_photo(photo=imagen)
