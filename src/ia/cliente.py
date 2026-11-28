@@ -4,6 +4,7 @@
 import base64
 from typing import Any, Dict, List, Optional
 import logging
+import time
 #--| Terceros
 from google import genai
 from google.genai import types
@@ -67,21 +68,22 @@ def _reintentar_llamada(
     Raises:
         Exception: La última excepción si fallan todos los intentos.
     """
-    ultimo_error: Optional[Exception] = None
-
-    for intento in range(2):
+    for intento in range(3):
         try:
             return llamada_fn()
         except Exception as err:
-            ultimo_error = err
             logger.error(
                 '[%s] --> Error en %s (intento %s): %s',
                 logger_etiqueta, modelo, intento + 1, err
             )
-
-    if ultimo_error is not None:
-        raise ultimo_error
-    return ''
+            status_code = getattr(err, 'status_code', None)
+            if status_code is None:
+                status_code = getattr(err, 'code', None)
+            if status_code is None:
+                status_code = getattr(getattr(err, 'response', None), 'status_code', None)
+            if status_code not in (429, 500, 503) or intento == 2:
+                raise
+            time.sleep(2 ** intento)
 
 
 ## -- ## -- ## -- ## --| FUNCIONES |-- ## -- ## -- ## -- ##
@@ -119,6 +121,7 @@ def llamar_gemini(mensajes: List[Dict[str, Any]], respuesta_json: bool = True,
         config_args['response_mime_type'] = 'application/json'
     config = types.GenerateContentConfig(**config_args) if config_args else None
 
+    ultimo_error: Optional[Exception] = None
     for modelo in candidatos:
         def _llamar(modelo_actual: str = modelo) -> str:
             resp = cliente.models.generate_content(
@@ -127,9 +130,13 @@ def llamar_gemini(mensajes: List[Dict[str, Any]], respuesta_json: bool = True,
                 config=config)
             return resp.text or ''
 
-        resultado = _reintentar_llamada(cliente, _llamar, modelo, 'GEMINI')
-        if resultado is not None:
-            return resultado
+        try:
+            return _reintentar_llamada(cliente, _llamar, modelo, 'GEMINI')
+        except Exception as err:
+            ultimo_error = err
+            logger.error('[GEMINI] --> Modelo %s fallido: %s', modelo, err)
+    if ultimo_error is not None:
+        raise ultimo_error
     return ''
 
 
@@ -153,6 +160,7 @@ def llamar_groq(mensajes: List[Dict[str, Any]], respuesta_json: bool = False,
     )
     cliente = Groq(api_key=settings.GROQ_API_KEY)
 
+    ultimo_error: Optional[Exception] = None
     for modelo in candidatos:
         def _llamar(modelo_actual: str = modelo) -> str:
             params: Dict[str, Any] = {
@@ -165,7 +173,11 @@ def llamar_groq(mensajes: List[Dict[str, Any]], respuesta_json: bool = False,
             resp = cliente.chat.completions.create(**params)
             return resp.choices[0].message.content or ''
 
-        resultado = _reintentar_llamada(cliente, _llamar, modelo, 'GROQ')
-        if resultado is not None:
-            return resultado
+        try:
+            return _reintentar_llamada(cliente, _llamar, modelo, 'GROQ')
+        except Exception as err:
+            ultimo_error = err
+            logger.error('[GROQ] --> Modelo %s fallido: %s', modelo, err)
+    if ultimo_error is not None:
+        raise ultimo_error
     return ''
