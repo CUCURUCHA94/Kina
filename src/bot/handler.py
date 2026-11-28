@@ -8,6 +8,7 @@ import math
 import re
 import time
 from datetime import date, datetime, timedelta
+from decimal import Decimal
 from typing import Any, Callable, Optional
 #--| Terceros
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
@@ -219,7 +220,7 @@ def _teclado_medidas(
         id_linea = int(linea['id_linea'])
         ultima = linea.get('ultima_medida')
         if ultima is not None:
-            cantidad = str(ultima['cantidad_medida']).replace('.', ',')
+            cantidad = _formatear_cantidad(ultima['cantidad_medida'])
             unidad = str(ultima['unidad_base'])
             botones.append([InlineKeyboardButton(
                 f'Usar el anterior ({cantidad} {unidad})',
@@ -1020,6 +1021,15 @@ async def _obtener_pendientes_pagina(
         hay_siguiente: bool = len(filas) > 10
         filas_pagina: list[dict[str, Any]] = filas[:10]
         if filas_pagina or pagina_actual == 0:
+            for fila in filas_pagina:
+                if fila.get('tipo') == 'alias':
+                    detalle = await asyncio.to_thread(
+                        obtener_detalle_pendiente,
+                        'alias',
+                        int(fila['id_alias']),
+                    )
+                    if detalle is not None:
+                        fila['unidad_base'] = detalle.get('unidad_base')
             return filas_pagina, pagina_actual, hay_siguiente
         pagina_actual -= 1
 
@@ -1078,31 +1088,39 @@ def _texto_detalle_pendiente(
         formato: Optional[dict[str, Any]] = None) -> str:
     """Formatea el producto y los datos actuales para su revisión."""
     nombre_producto: str = str(detalle.get('nombre_estandar') or 'Sin producto')
+    categoria: str = str(detalle.get('nombre_categoria') or 'Sin categoría')
+    unidad: str = str(detalle.get('unidad_base') or 'Sin unidad')
     if detalle.get('alias'):
-        titulo = (
-            f"Verificando alias\n{detalle['alias']} → {nombre_producto}\n"
-            'Verificando producto'
-        )
         modo = formato.get('formato_modo') if formato else None
         if modo == 'fijo':
             formato_texto = (
-                f"Fijo ({formato.get('formato_cantidad')} "
-                f"{formato.get('formato_unidad')})"
+                f"Fijo, {_formatear_cantidad(formato.get('formato_cantidad'))} "
+                f"{formato.get('formato_unidad')} por unidad"
             )
         elif modo == 'variable':
-            formato_texto = 'Variable'
+            formato_texto = 'Variable (se pregunta en cada ticket)'
+        elif unidad in ('kg', 'l'):
+            formato_texto = 'falta (sin él no se calcula el €/kg)'
         else:
             formato_texto = 'Sin formato'
-        linea_formato = f'\nFormato del alias: {formato_texto}'
-    else:
-        titulo = f'Verificando producto\n{nombre_producto}'
-        linea_formato = ''
-    categoria: str = str(detalle.get('nombre_categoria') or 'Sin categoría')
-    unidad: str = str(detalle.get('unidad_base') or 'Sin unidad')
+        return (
+            f"🏷 Alias: {detalle['alias']}\n"
+            f'➜ Producto: {nombre_producto}\n'
+            f'📦 Categoría: {categoria} · Unidad base: {unidad}\n'
+            f'📏 Formato: {formato_texto}'
+        )
     return (
-        f'{titulo}\nCategoría: {categoria}\nUnidad base: {unidad}'
-        f'{linea_formato}'
+        f'Verificando producto\n➜ Producto: {nombre_producto}\n'
+        f'📦 Categoría: {categoria} · Unidad base: {unidad}'
     )
+
+
+def _formatear_cantidad(valor: Any) -> str:
+    """Formatea una cantidad visible con coma decimal y sin ceros finales."""
+    cantidad: str = format(Decimal(str(valor)).normalize(), 'f')
+    if '.' in cantidad:
+        cantidad = cantidad.rstrip('0').rstrip('.')
+    return cantidad.replace('.', ',')
 
 
 def _teclado_detalle(
@@ -1112,8 +1130,9 @@ def _teclado_detalle(
     filas = [
         [
             InlineKeyboardButton('✅ Correcto', callback_data='d:ok'),
-            InlineKeyboardButton('Producto', callback_data='d:product'),
+            InlineKeyboardButton('‹ Volver', callback_data='d:back'),
         ],
+        [InlineKeyboardButton('➜ Cambiar producto', callback_data='d:product')],
         [
             InlineKeyboardButton('Categoría', callback_data='d:category'),
             InlineKeyboardButton('Unidad', callback_data='d:unit'),
@@ -1121,9 +1140,8 @@ def _teclado_detalle(
     ]
     if tipo == 'alias' and id_item is not None:
         filas.append([InlineKeyboardButton(
-            'Formato', callback_data=f'fmt:open:{id_item}',
+            '📏 Formato', callback_data=f'fmt:open:{id_item}',
         )])
-    filas.append([InlineKeyboardButton('‹ Volver', callback_data='d:back')])
     return InlineKeyboardMarkup(filas)
 
 
@@ -1585,7 +1603,8 @@ async def manejar_texto_producto(
             id_linea = int(medida['id_linea'])
             await _editar_mensaje_seguro(
                 context.bot,
-                f'Cantidad: {cantidad:g}. Selecciona la unidad:',
+                f'Cantidad: {_formatear_cantidad(cantidad)}. '
+                'Selecciona la unidad:',
                 InlineKeyboardMarkup([[
                     InlineKeyboardButton(
                         unidad,

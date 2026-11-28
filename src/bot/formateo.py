@@ -76,6 +76,11 @@ def resumen_ticket(resultado: Dict[str, Any]) -> str:
         avisos.append(f'⚠️ No cuadra por {_formatear_importe(descuadre)} €.')
     if resultado.get('estado') == 'revisar':
         avisos.append('⚠️ Queda marcado para revisión manual.')
+    if resultado.get('fecha_estimada') is True:
+        avisos.append(
+            "⚠️ Sin fecha en el ticket, he usado hoy. Reenvía con "
+            "'fecha AAAA-MM-DD' en el pie si no es correcta."
+        )
     if avisos:
         resumen += '\n' + '\n'.join(avisos)
     return resumen
@@ -231,16 +236,23 @@ def lista_pendientes_con_ids(
         if fila.get('tipo') == 'alias':
             lineas.append(
                 f'{indice} · {fila.get("alias")} → '
-                f'{fila.get("nombre_estandar")}'
+                f'{fila.get("nombre_estandar")} '
+                f'({fila.get("unidad_base") or "?"})'
             )
             ids.append(int(fila['id_alias']))
         elif fila.get('tipo') == 'producto':
-            lineas.append(f'{indice} · {fila.get("nombre_estandar")}')
+            lineas.append(
+                f'{indice} · {fila.get("nombre_estandar")} '
+                f'({fila.get("unidad_base") or "?"})'
+            )
             ids.append(int(fila['id_producto']))
 
     if not lineas:
         return 'No hay nada pendiente de verificar.', []
-    texto: str = f'Página {pagina + 1}\n' + '\n'.join(lineas)
+    texto: str = (
+        'alias del ticket → producto (unidad base)\n'
+        f'Página {pagina + 1}\n' + '\n'.join(lineas)
+    )
     return texto, ids
 
 

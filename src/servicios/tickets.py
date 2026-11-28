@@ -89,6 +89,7 @@ def procesar_ticket(
                 '[TICKETS] --> fecha invalida (%s), usando NOW()',
                 fecha_raw,
             )
+    fecha_estimada: bool = fecha_ticket is None
 
     if fecha_ticket is not None:
         hora_ticket: time = time(12, 0, 0)
@@ -209,7 +210,7 @@ def procesar_ticket(
         lineas_guardadas, lineas_sin_producto,
     )
 
-    return {
+    resultado: Dict[str, Any] = {
         'id_transaccion': id_transaccion,
         'establecimiento': nombre_establecimiento,
         'importe_total': importe_total,
@@ -219,3 +220,6 @@ def procesar_ticket(
         'descuadre': descuadre,
         'estado': estado,
     }
+    if fecha_estimada:
+        resultado['fecha_estimada'] = True
+    return resultado
