@@ -7,7 +7,8 @@ Estructura:
 {
   "establecimiento": str | null,
   "tipo_establecimiento": "supermercado" | "gasolinera" | "farmacia" | "restaurante" | "otros" | null,
-  "fecha_hora": "YYYY-MM-DDTHH:MM:SS" | null,
+  "fecha": "YYYY-MM-DD" | null,
+  "hora": "HH:MM:SS" | null,
   "importe_total": float | null,
   "lineas": [
     {
@@ -23,7 +24,9 @@ Estructura:
 Reglas:
 - Copia nombre_original_ticket tal cual aparece en el ticket, sin corregir, traducir ni expandir abreviaturas.
 - tipo_establecimiento debe ser exactamente uno de los valores indicados.
-- fecha_hora en formato ISO 8601 (ej: "2024-11-27T18:30:00"); usa null si falta hora o dato.
+- fecha debe estar en formato YYYY-MM-DD y ser obligatoria si aparece en el ticket, aunque no se muestre la hora.
+- hora debe estar en formato HH:MM:SS; usa null si el ticket no muestra una hora.
+- No inventes la fecha ni la hora: usa null solo para el dato que no aparezca o no pueda leerse con seguridad.
 - Usa punto decimal (ej: 1,25 -> 1.25). Usa null en campos que no puedas leer con seguridad.
 - No inventes líneas, importes ni fechas; si el ticket es ilegible, devuelve campos en null y lineas vacía ([]).
 - Productos al peso o volumen: cantidad en la unidad indicada (ej: 0.532 kg) y precio_unitario_medida por esa unidad; por unidad usa "ud".
