@@ -249,19 +249,21 @@ async def manejar_callback_menu(
 async def manejar_texto_menu(
         update: Update,
         context: ContextTypes.DEFAULT_TYPE) -> None:
-    """Completa la consulta de precio iniciada desde el menú."""
+    """Completa la consulta iniciada desde el menú."""
     if (update.effective_user is None
             or update.effective_user.id != settings.TELEGRAM_USER_ID
             or update.message is None):
         return
-    user_data = context.user_data or {}
+    if context.user_data is None:
+        return
+    user_data = context.user_data
     clave_estado = (
         'menu_compra' if user_data.get('menu_compra')
         else 'menu_precio' if user_data.get('menu_precio')
         else 'menu_productos' if user_data.get('menu_productos') else None
     )
     estado = user_data.get(clave_estado) if clave_estado else None
-    if not estado:
+    if not estado or not isinstance(estado, dict):
         return
     if float(estado.get('expira_en', 0)) <= time.time():
         user_data.pop(clave_estado, None)
@@ -289,7 +291,8 @@ async def manejar_texto_menu(
             user_data['compra_manual'] = estado_compra
             user_data.pop('menu_compra', None)
             await handler._mostrar_borrador_compra(context, estado_compra)
-        elif clave_estado == 'menu_productos':
+            return
+        if clave_estado == 'menu_productos':
             from src.bot.handler import listar_productos_similares
 
             productos = await asyncio.to_thread(
@@ -316,8 +319,7 @@ async def manejar_texto_menu(
             text=resultado,
             reply_markup=teclado,
         )
-        if context.user_data is not None:
-            context.user_data.pop(clave_estado, None)
+        user_data.pop(clave_estado, None)
     except Exception:
         logger.exception('No se pudo consultar el precio desde el menú')
         await update.message.reply_text('No se pudo consultar el precio.')
