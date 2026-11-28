@@ -254,3 +254,23 @@ def reasignar_alias(id_alias: int, id_producto_nuevo: int) -> Dict[str, Any]:
     except Exception as e:
         logger.error('[PENDIENTES] --> error en reasignar_alias: %s', e)
         raise
+
+
+#----| Buscar producto para reasignar alias
+def buscar_producto_revision(nombre_producto: str) -> Optional[int]:
+    """Busca un producto por su nombre normalizado."""
+    return buscar_producto_por_nombre(nombre_producto)
+
+
+#----| Crear producto para reasignar alias
+def crear_producto_revision(
+        nombre_producto: str, id_categoria: int, unidad_base: str) -> int:
+    """Crea un producto con categoría y unidad seleccionadas."""
+    if unidad_base not in ('kg', 'l', 'ud'):
+        raise ValueError(f'Unidad base no válida: {unidad_base}')
+    id_producto = insertar_producto(
+        nombre_producto, unidad_base, id_categoria,
+    )
+    if id_producto is None:
+        raise RuntimeError('No se pudo crear el producto')
+    return id_producto

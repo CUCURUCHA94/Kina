@@ -2,17 +2,19 @@
 ## -- ## -- ## -- ## --| IMPORT|-- ## -- ## -- ## -- ##
 #--| Librerias Python
 import logging
-from typing import Dict, List, Any
+from typing import Dict, List, Any, Optional
 #--| Mis imports
 from src.database.catalogo import (
     actualizar_categoria_producto as _actualizar_categoria_producto,
     actualizar_unidad_producto as _actualizar_unidad_producto,
     listar_alias_pendientes,
+    listar_categorias as _listar_categorias,
     listar_productos_similares as _listar_productos_similares,
     listar_productos_pendientes,
     marcar_alias_verificado,
     marcar_producto_verificado,
 )
+from src.database.conexdb import gestionar_conexion
 from src.utils.logger import logger_personalizado
 
 #----| Logger personalizado
@@ -36,6 +38,47 @@ def listar_productos_similares(
         texto: str, limite: int = 5) -> List[Dict[str, Any]]:
     """Busca productos similares por nombre."""
     return _listar_productos_similares(texto, limite)
+
+
+#----| Listar categorías
+def listar_categorias() -> List[Dict[str, Any]]:
+    """Devuelve las categorías disponibles."""
+    return _listar_categorias()
+
+
+#----| Obtener detalle de un pendiente
+def obtener_detalle_pendiente(
+        tipo: str, id_item: int) -> Optional[Dict[str, Any]]:
+    """Devuelve el producto asociado y sus datos actuales."""
+    consultas = {
+        'alias': """
+            SELECT ap.id_alias AS id_item, ap.id_producto, ap.alias,
+                   p.nombre_estandar, c.nombre AS nombre_categoria,
+                   p.unidad_base
+            FROM kina.Alias_Productos AS ap
+            JOIN kina.Productos AS p ON p.id_producto = ap.id_producto
+            LEFT JOIN kina.Categorias AS c ON c.id_categoria = p.id_categoria
+            WHERE ap.id_alias = %s;
+        """,
+        'producto': """
+            SELECT p.id_producto AS id_item, p.id_producto, NULL AS alias,
+                   p.nombre_estandar, c.nombre AS nombre_categoria,
+                   p.unidad_base
+            FROM kina.Productos AS p
+            LEFT JOIN kina.Categorias AS c ON c.id_categoria = p.id_categoria
+            WHERE p.id_producto = %s;
+        """,
+    }
+    if tipo not in consultas:
+        raise ValueError(f'Tipo de elemento no válido: {tipo}')
+    with gestionar_conexion() as conexion:
+        with conexion.cursor() as cursor:
+            cursor.execute(consultas[tipo], (id_item,))
+            fila = cursor.fetchone()
+            if fila is None:
+                return None
+            columnas = [descripcion[0] for descripcion in cursor.description]
+            return dict(zip(columnas, fila))
 
 
 #----| Listar pendientes de verificación
