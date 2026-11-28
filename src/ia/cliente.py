@@ -83,7 +83,22 @@ def _reintentar_llamada(
                 status_code = getattr(getattr(err, 'response', None), 'status_code', None)
             if status_code not in (429, 500, 503) or intento == 2:
                 raise
-            time.sleep(2 ** intento)
+            if status_code == 429:
+                #Usar retry-after si lo trae la respuesta, con tope de 10s
+                headers = getattr(
+                    getattr(err, 'response', None), 'headers', {}
+                ) or {}
+                retry_after_raw = headers.get('retry-after') or headers.get('Retry-After')
+                if retry_after_raw is not None:
+                    try:
+                        espera = min(float(retry_after_raw), 10.0)
+                    except (ValueError, TypeError):
+                        espera = 2 ** intento
+                else:
+                    espera = 2 ** intento
+            else:
+                espera = 2 ** intento
+            time.sleep(espera)
     return ''
 
 

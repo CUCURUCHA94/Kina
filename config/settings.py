@@ -78,8 +78,7 @@ class Settings:
     _obligatorias = {
         'TELEGRAM_BOT_TOKEN': TELEGRAM_BOT_TOKEN,
         'TELEGRAM_USER_ID': TELEGRAM_USER_ID,
-        'GROQ_API_KEY': GROQ_API_KEY,
-        'GEMINI_API_KEY': GEMINI_API_KEY
+        'GROQ_API_KEY': GROQ_API_KEY
     }
     _faltantes = [n for n, v in _obligatorias.items()
                     if v is None
