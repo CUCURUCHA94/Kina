@@ -108,6 +108,7 @@ async def manejar_callback_menu(
     dato = query.data or ''
     if context.user_data is not None and dato != 'm:price':
         context.user_data.pop('menu_precio', None)
+        context.user_data.pop('menu_productos', None)
     mensaje = query.message if isinstance(query.message, Message) else None
     try:
         if dato == 'm:home':
@@ -123,9 +124,34 @@ async def manejar_callback_menu(
             return
         if dato == 'm:verify':
             await _editar(query, '¿Qué pendientes quieres revisar?', _teclado_volver_menu([
-                [InlineKeyboardButton('Productos', callback_data='m:verify:producto')],
+                [InlineKeyboardButton('Productos', callback_data='m:products')],
+                [InlineKeyboardButton('Pendientes de productos', callback_data='m:verify:producto')],
                 [InlineKeyboardButton('Alias', callback_data='m:verify:alias')],
+                [InlineKeyboardButton('Sin medida', callback_data='m:sin_medida')],
             ]))
+            return
+        if dato == 'm:products':
+            if context.user_data is not None and query.message is not None:
+                context.user_data['menu_productos'] = {
+                    'expira_en': time.time() + CADUCIDAD_MENU_SEGUNDOS,
+                    'chat_id': query.message.chat_id,
+                    'message_id': query.message.message_id,
+                }
+            await _editar(query, 'Escribe parte del nombre del producto:',
+                          _teclado_volver_menu([]))
+            return
+        if dato.startswith('m:product:'):
+            id_producto = int(dato.split(':')[2])
+            from src.bot.handler import _mostrar_detalle_pendiente
+
+            await _mostrar_detalle_pendiente(
+                query, context, 'producto', id_producto, 0,
+            )
+            return
+        if dato == 'm:sin_medida':
+            from src.bot.handler import _mostrar_lista_sin_medida
+
+            await _mostrar_lista_sin_medida(query, context, 0)
             return
         if dato.startswith('m:verify:'):
             tipo = dato.split(':')[2]
@@ -138,6 +164,7 @@ async def manejar_callback_menu(
             return
         if dato == 'm:price':
             if context.user_data is not None and query.message is not None:
+                context.user_data.pop('menu_productos', None)
                 context.user_data['menu_precio'] = {
                     'expira_en': time.time() + CADUCIDAD_MENU_SEGUNDOS,
                     'chat_id': query.message.chat_id,
@@ -219,30 +246,52 @@ async def manejar_texto_menu(
             or update.effective_user.id != settings.TELEGRAM_USER_ID
             or update.message is None):
         return
-    estado = (context.user_data or {}).get('menu_precio')
+    user_data = context.user_data or {}
+    clave_estado = (
+        'menu_precio' if user_data.get('menu_precio')
+        else 'menu_productos' if user_data.get('menu_productos') else None
+    )
+    estado = user_data.get(clave_estado) if clave_estado else None
     if not estado:
         return
     if float(estado.get('expira_en', 0)) <= time.time():
-        if context.user_data is not None:
-            context.user_data.pop('menu_precio', None)
+        user_data.pop(clave_estado, None)
         await update.message.reply_text('La consulta caducó. Abre /menu para empezar de nuevo.')
         return
     texto = (update.message.text or '').strip()
     if not texto:
         await update.message.reply_text('Escribe un nombre de producto.')
         return
-    from src.bot.handler import _consultar_precio
-
     try:
-        resultado = await _consultar_precio(texto)
+        if clave_estado == 'menu_productos':
+            from src.bot.handler import listar_productos_similares
+
+            productos = await asyncio.to_thread(
+                listar_productos_similares, texto, 5,
+            )
+            botones = [[InlineKeyboardButton(
+                str(producto['nombre_estandar']),
+                callback_data=f"m:product:{producto['id_producto']}",
+            )] for producto in productos]
+            botones.append([InlineKeyboardButton(
+                '‹ Menú', callback_data='m:home',
+            )])
+            resultado = ('Selecciona un producto:' if productos
+                         else 'No hay productos similares.')
+            teclado = InlineKeyboardMarkup(botones)
+        else:
+            from src.bot.handler import _consultar_precio
+
+            resultado = await _consultar_precio(texto)
+            teclado = _teclado_volver_menu([])
         await context.bot.edit_message_text(
             chat_id=estado['chat_id'],
             message_id=estado['message_id'],
             text=resultado,
-            reply_markup=_teclado_volver_menu([]),
+            reply_markup=teclado,
         )
         if context.user_data is not None:
-            context.user_data.pop('menu_precio', None)
+            context.user_data.pop(clave_estado, None)
     except Exception:
         logger.exception('No se pudo consultar el precio desde el menú')
         await update.message.reply_text('No se pudo consultar el precio.')

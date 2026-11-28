@@ -17,6 +17,7 @@ from telegram.ext import ContextTypes
 from config.settings import settings
 from src.bot.formateo import (
     formatear_borrador,
+    lista_lineas_sin_medida as formatear_lista_lineas_sin_medida,
     lista_pendientes_con_ids,
     lista_tickets_revisar,
     resumen_clasificacion,
@@ -24,8 +25,10 @@ from src.bot.formateo import (
     texto_gasto_mensual,
     texto_gasto_por_categoria,
     texto_gasto_por_establecimiento,
+    texto_tarjeta_sin_medida,
 )
 from src.bot.menu import TEXTO_AYUDA
+from src.database.conexdb import gestionar_conexion
 from src.database.transacciones import listar_transacciones_revisar
 from src.database.catalogo import (
     guardar_formato_alias,
@@ -41,7 +44,10 @@ from src.database.tickets_pendientes import (
 )
 from src.database.transacciones import (
     aplicar_medida_linea,
+    descartar_medida_linea,
     listar_lineas_sin_medida,
+    listar_lineas_sin_medida_todas,
+    obtener_linea_sin_medida,
     recalcular_lineas_alias,
 )
 from src.servicios.analisis import (
@@ -632,6 +638,113 @@ async def _manejar_callback_medida(
     await query.answer('Acción no disponible.', show_alert=True)
 
 
+async def _manejar_callback_sin_medida(
+        query: Any,
+        context: ContextTypes.DEFAULT_TYPE,
+        partes: list[str]) -> None:
+    user_data = _obtener_user_data(context)
+    if len(partes) == 3 and partes[1] == 'list':
+        await query.answer()
+        await _mostrar_lista_sin_medida(query, context, int(partes[2]))
+        return
+    if len(partes) < 3:
+        await query.answer('Acción de medida no válida.', show_alert=True)
+        return
+    accion, id_linea = partes[1], int(partes[2])
+    pagina_estado = user_data.get('sin_medida_lista', {})
+    if pagina_estado and _estado_caducado(pagina_estado):
+        user_data.pop('sin_medida_lista', None)
+        pagina = 0
+    else:
+        pagina = int(pagina_estado.get('pagina', 0))
+    if accion == 'line':
+        await query.answer()
+        await _mostrar_tarjeta_sin_medida(query, id_linea, pagina)
+        return
+    if accion == 'new':
+        fila = await asyncio.to_thread(obtener_linea_sin_medida, id_linea)
+        if fila is None:
+            await query.answer('La línea ya no está pendiente.', show_alert=True)
+            return
+        user_data['medida_actual'] = {
+            'id_linea': id_linea,
+            'pagina': pagina,
+            'stage': 'await_quantity',
+            'origen': 'sin_medida',
+            'chat_id': query.message.chat_id,
+            'message_id': query.message.message_id,
+            'expira_en': time.time() + CADUCIDAD_ESTADO_SEGUNDOS,
+        }
+        await query.answer()
+        await _editar_mensaje_seguro(
+            query, 'Escribe el peso o cantidad de la línea:',
+        )
+        return
+    if accion == 'unit':
+        estado = user_data.get('medida_actual', {})
+        if (_estado_caducado(estado)
+                or estado.get('origen') != 'sin_medida'
+                or estado.get('stage') != 'await_unit'
+                or int(estado.get('id_linea', -1)) != id_linea):
+            user_data.pop('medida_actual', None)
+            await query.answer('La entrada de medida caducó.', show_alert=True)
+            return
+        unidad = partes[3] if len(partes) == 4 else ''
+        if unidad not in ('kg', 'l', 'ud'):
+            await query.answer('Unidad no válida.', show_alert=True)
+            return
+        aplicada = await asyncio.to_thread(
+            aplicar_medida_linea, id_linea,
+            float(estado['cantidad']), unidad,
+        )
+        user_data.pop('medida_actual', None)
+        await query.answer()
+        if aplicada:
+            await _mostrar_lista_sin_medida(
+                query, context, int(estado.get('pagina', pagina)),
+            )
+        else:
+            await _mostrar_tarjeta_sin_medida(
+                query, id_linea, int(estado.get('pagina', pagina)),
+                'La unidad no coincide con la unidad base del producto.',
+            )
+        return
+    fila = await asyncio.to_thread(obtener_linea_sin_medida, id_linea)
+    if fila is None:
+        await query.answer('La línea ya no está pendiente.', show_alert=True)
+        await _mostrar_lista_sin_medida(query, context, pagina)
+        return
+    if accion == 'prev':
+        id_alias = fila.get('id_alias')
+        ultima = (
+            await asyncio.to_thread(ultima_medida_alias, int(id_alias))
+            if id_alias is not None else None
+        )
+        if ultima is None:
+            await query.answer('No hay una medida anterior.', show_alert=True)
+            await _mostrar_tarjeta_sin_medida(query, id_linea, pagina)
+            return
+        aplicada = await asyncio.to_thread(
+            aplicar_medida_linea, id_linea,
+            float(ultima['cantidad_medida']), str(ultima['unidad_base']),
+        )
+        await query.answer()
+        if aplicada:
+            await _mostrar_lista_sin_medida(query, context, pagina)
+        else:
+            await _mostrar_tarjeta_sin_medida(
+                query, id_linea, pagina,
+                'La medida anterior usa una unidad distinta de la base.',
+            )
+        return
+    if accion == 'skip':
+        await asyncio.to_thread(descartar_medida_linea, id_linea)
+        await query.answer()
+        await _mostrar_lista_sin_medida(query, context, pagina)
+        return
+    await query.answer('Acción no disponible.', show_alert=True)
+
+
 async def _mostrar_borrador_compra(
         context: ContextTypes.DEFAULT_TYPE,
         estado: dict[str, Any],
@@ -1103,6 +1216,88 @@ async def _mostrar_lista_pendientes(
     )
 
 
+async def _obtener_pagina_sin_medida(
+        pagina: int) -> tuple[list[dict[str, Any]], int, bool]:
+    pagina = max(0, pagina)
+    while True:
+        filas = await asyncio.to_thread(
+            listar_lineas_sin_medida_todas, pagina * 5, 6,
+        )
+        pagina_filas = filas[:5]
+        if pagina_filas or pagina == 0:
+            return pagina_filas, pagina, len(filas) > 5
+        pagina -= 1
+
+
+async def _mostrar_lista_sin_medida(
+        query: Any, context: ContextTypes.DEFAULT_TYPE, pagina: int = 0) -> None:
+    filas, pagina_actual, hay_siguiente = await _obtener_pagina_sin_medida(pagina)
+    if not filas:
+        await _editar_mensaje_seguro(query, 'No hay líneas pendientes de medida.')
+        return
+    botones = [[InlineKeyboardButton(
+        f"{fila.get('nombre_original_ticket') or 'Línea'} · "
+        f"{fila.get('nombre_producto') or 'Sin producto'}",
+        callback_data=f"sm:line:{fila['id_linea']}",
+    )] for fila in filas]
+    nav = []
+    if pagina_actual > 0:
+        nav.append(InlineKeyboardButton(
+            '‹ Anterior', callback_data=f'sm:list:{pagina_actual - 1}',
+        ))
+    if hay_siguiente:
+        nav.append(InlineKeyboardButton(
+            'Siguiente ›', callback_data=f'sm:list:{pagina_actual + 1}',
+        ))
+    if nav:
+        botones.append(nav)
+    await _editar_mensaje_seguro(
+        query, formatear_lista_lineas_sin_medida(filas, pagina_actual),
+        InlineKeyboardMarkup(botones),
+    )
+    _obtener_user_data(context)['sin_medida_lista'] = {
+        'pagina': pagina_actual,
+        'expira_en': time.time() + CADUCIDAD_ESTADO_SEGUNDOS,
+    }
+
+
+async def _mostrar_tarjeta_sin_medida(
+        query: Any, id_linea: int, pagina: int, nota: Optional[str] = None) -> None:
+    fila = await asyncio.to_thread(obtener_linea_sin_medida, id_linea)
+    if fila is None:
+        await _editar_mensaje_seguro(query, 'La línea ya no está pendiente de medida.')
+        return
+    texto = texto_tarjeta_sin_medida(fila)
+    if nota:
+        texto = f'{nota}\n\n{texto}'
+    botones = [[InlineKeyboardButton(
+        '✏️ Escribir medida', callback_data=f"sm:new:{id_linea}",
+    )]]
+    id_alias = fila.get('id_alias')
+    ultima = (
+        await asyncio.to_thread(ultima_medida_alias, int(id_alias))
+        if id_alias is not None else None
+    )
+    if ultima:
+        cantidad = _formatear_cantidad(ultima['cantidad_medida'])
+        unidad = str(ultima['unidad_base'])
+        botones.append([InlineKeyboardButton(
+            f'Usar anterior ({cantidad} {unidad})',
+            callback_data=f'sm:prev:{id_linea}',
+        )])
+    botones.extend([
+        [InlineKeyboardButton(
+            '🗑 Descartar', callback_data=f'sm:skip:{id_linea}',
+        )],
+        [InlineKeyboardButton(
+            '‹ Volver', callback_data=f'sm:list:{pagina}',
+        )],
+    ])
+    await _editar_mensaje_seguro(
+        query, texto, InlineKeyboardMarkup(botones),
+    )
+
+
 async def abrir_pendientes(destino: Any, tipo: str, pagina: int = 0) -> None:
     """Abre una lista en un mensaje nuevo o edita el mensaje de un callback."""
     filas, pagina_actual, hay_siguiente = await _obtener_pendientes_pagina(
@@ -1160,16 +1355,19 @@ def _formatear_cantidad(valor: Any) -> str:
 
 def _teclado_detalle(
         tipo: str = 'producto',
-        id_item: Optional[int] = None) -> InlineKeyboardMarkup:
+        id_item: Optional[int] = None,
+        verificado: bool = False) -> InlineKeyboardMarkup:
     """Construye las acciones de un pendiente."""
     accion = ('✏️ Renombrar' if tipo == 'producto'
               else '🍎 Cambiar producto')
     callback = 'd:rename_product' if tipo == 'producto' else 'd:product'
+    primera_fila = [InlineKeyboardButton('‹ Volver', callback_data='d:list')]
+    if tipo != 'producto' or not verificado:
+        primera_fila.insert(
+            0, InlineKeyboardButton('✅ Correcto', callback_data='d:ok'),
+        )
     filas = [
-        [
-            InlineKeyboardButton('✅ Correcto', callback_data='d:ok'),
-            InlineKeyboardButton('‹ Volver', callback_data='d:list'),
-        ],
+        primera_fila,
         [InlineKeyboardButton(accion, callback_data=callback)],
         [
             InlineKeyboardButton('Categoría', callback_data='d:category'),
@@ -1187,6 +1385,18 @@ def _teclado_detalle(
     return InlineKeyboardMarkup(filas)
 
 
+def _producto_verificado(id_producto: int) -> bool:
+    """Consulta si un producto está marcado como verificado."""
+    with gestionar_conexion() as conexion:
+        with conexion.cursor() as cursor:
+            cursor.execute(
+                'SELECT verificado FROM kina.productos WHERE id_producto = %s;',
+                (id_producto,),
+            )
+            fila = cursor.fetchone()
+            return bool(fila and fila[0])
+
+
 async def _mostrar_detalle_pendiente(
         query: Any,
         context: ContextTypes.DEFAULT_TYPE,
@@ -1201,6 +1411,12 @@ async def _mostrar_detalle_pendiente(
     )
     if detalle is None:
         raise LookupError(f'No se encontró {tipo} {id_item}')
+    verificado = (
+        await asyncio.to_thread(
+            _producto_verificado, int(detalle['id_producto']),
+        )
+        if tipo == 'producto' else False
+    )
     formato = (
         await asyncio.to_thread(obtener_formato_alias, id_item)
         if tipo == 'alias' else None
@@ -1219,7 +1435,7 @@ async def _mostrar_detalle_pendiente(
     await _editar_mensaje_seguro(
         query,
         _texto_detalle_pendiente(detalle, formato),
-        _teclado_detalle(tipo, id_item),
+        _teclado_detalle(tipo, id_item, verificado),
     )
 
 
@@ -1278,7 +1494,9 @@ async def cmd_pendientes(
             reply_markup=InlineKeyboardMarkup([[
                 InlineKeyboardButton('Alias', callback_data='pend:alias:0'),
                 InlineKeyboardButton('Productos', callback_data='pend:producto:0'),
-            ]]),
+            ], [InlineKeyboardButton(
+                'Sin medida', callback_data='sm:list:0',
+            )]]),
         )
     except Exception:
         logger.exception('[BOT] Error al listar pendientes de verificación')
@@ -1302,6 +1520,17 @@ async def manejar_callback_pendientes(
 
     user_data = _obtener_user_data(context)
     dato: str = query.data or ''
+    if dato.startswith('sm:'):
+        try:
+            await _manejar_callback_sin_medida(
+                query, context, dato.split(':'),
+            )
+        except Exception:
+            logger.exception('[BOT] Error al gestionar una línea sin medida')
+            await _editar_mensaje_seguro(
+                query, 'No se pudo completar la acción de medida.',
+            )
+        return
     if dato.startswith(('buy:', 'fmt:', 'med:')):
         try:
             if dato.startswith('buy:'):
@@ -1733,21 +1962,22 @@ async def manejar_texto_producto(
             medida['cantidad'] = cantidad
             medida['stage'] = 'await_unit'
             _renovar_estado(medida)
-            id_transaccion = int(medida['id_transaccion'])
             id_linea = int(medida['id_linea'])
+            if medida.get('origen') == 'sin_medida':
+                unit_buttons = [InlineKeyboardButton(
+                    unidad, callback_data=f'sm:unit:{id_linea}:{unidad}',
+                ) for unidad in ('kg', 'l', 'ud')]
+            else:
+                id_transaccion = int(medida['id_transaccion'])
+                unit_buttons = [InlineKeyboardButton(
+                    unidad,
+                    callback_data=f'med:unit:{id_transaccion}:{id_linea}:{unidad}',
+                ) for unidad in ('kg', 'l', 'ud')]
             await _editar_mensaje_seguro(
                 context.bot,
                 f'Cantidad: {_formatear_cantidad(cantidad)}. '
                 'Selecciona la unidad:',
-                InlineKeyboardMarkup([[
-                    InlineKeyboardButton(
-                        unidad,
-                        callback_data=(
-                            f'med:unit:{id_transaccion}:{id_linea}:{unidad}'
-                        ),
-                    )
-                    for unidad in ('kg', 'l', 'ud')
-                ]]),
+                InlineKeyboardMarkup([unit_buttons]),
                 chat_id=medida['chat_id'],
                 message_id=medida['message_id'],
             )
@@ -1990,6 +2220,12 @@ async def _mostrar_detalle_por_mensaje(
         await asyncio.to_thread(obtener_formato_alias, int(estado['id_item']))
         if tipo == 'alias' else None
     )
+    verificado = (
+        await asyncio.to_thread(
+            _producto_verificado, int(detalle['id_producto']),
+        )
+        if tipo == 'producto' else False
+    )
     estado['tipo'] = tipo
     estado['id_producto'] = int(detalle['id_producto'])
     estado['stage'] = 'detail'
@@ -2001,7 +2237,7 @@ async def _mostrar_detalle_por_mensaje(
         context,
         estado,
         texto,
-        _teclado_detalle(tipo, int(estado['id_item'])),
+        _teclado_detalle(tipo, int(estado['id_item']), verificado),
     )
 
 

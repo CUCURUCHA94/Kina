@@ -107,6 +107,7 @@ CREATE TABLE IF NOT EXISTS kina.Lineas_Ticket (
     cantidad_medida NUMERIC(12, 3) NULL,
     unidad_base TEXT NULL CHECK (unidad_base IN ('kg', 'l', 'ud')),
     precio_por_base NUMERIC(12, 4) NULL,
+    medida_descartada BOOLEAN NOT NULL DEFAULT FALSE,
     CHECK (unidad_medida IN ('kg', 'g', 'l', 'ml', 'ud')),
     FOREIGN KEY (id_transaccion) REFERENCES kina.Transacciones(id_transaccion) ON DELETE CASCADE,
     FOREIGN KEY (id_producto) REFERENCES kina.Productos(id_producto) ON DELETE RESTRICT,

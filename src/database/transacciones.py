@@ -182,7 +182,8 @@ def aplicar_medida_linea(id_linea: int, cantidad: float, unidad: str) -> bool:
     """
     sql_actualizar = """
         UPDATE kina.lineas_ticket
-        SET cantidad_medida = %s, unidad_base = %s, precio_por_base = %s
+        SET cantidad_medida = %s, unidad_base = %s, precio_por_base = %s,
+            medida_descartada = FALSE
         WHERE id_linea = %s;
     """
     try:
@@ -214,6 +215,7 @@ def listar_lineas_sin_medida(id_transaccion: int) -> List[Dict[str, Any]]:
                cantidad_medida, unidad_base, precio_por_base
         FROM kina.lineas_ticket
         WHERE id_transaccion = %s AND precio_por_base IS NULL
+            AND medida_descartada = FALSE
         ORDER BY id_linea;
     """
     try:
@@ -228,6 +230,82 @@ def listar_lineas_sin_medida(id_transaccion: int) -> List[Dict[str, Any]]:
         raise
 
 
+def listar_lineas_sin_medida_todas(
+        offset: int = 0, limite: int = 5) -> List[Dict[str, Any]]:
+    """Lista medidas pendientes de cualquier ticket, más recientes primero."""
+    sql = """
+        SELECT lt.id_linea, lt.nombre_original_ticket, lt.importe_linea,
+               lt.id_alias, lt.id_producto,
+               p.nombre_estandar AS nombre_producto,
+               e.nombre AS establecimiento,
+               t.fecha_hora AS fecha_ticket
+        FROM kina.lineas_ticket AS lt
+        JOIN kina.transacciones AS t ON t.id_transaccion = lt.id_transaccion
+        LEFT JOIN kina.productos AS p ON p.id_producto = lt.id_producto
+        LEFT JOIN kina.establecimientos AS e
+            ON e.id_establecimiento = t.id_establecimiento
+        WHERE lt.precio_por_base IS NULL
+            AND lt.medida_descartada = FALSE
+        ORDER BY t.fecha_hora DESC, lt.id_linea DESC
+        OFFSET %s LIMIT %s;
+    """
+    try:
+        with _obtener_cursor() as cur:
+            cur.execute(sql, (max(0, offset), max(0, limite)))
+            if cur.description is None:
+                return []
+            columnas = [descripcion[0] for descripcion in cur.description]
+            return [dict(zip(columnas, fila)) for fila in cur.fetchall()]
+    except Exception as e:
+        logger.error('[LISTAR_LINEAS_SIN_MEDIDA_TODAS] --> error: %s', e)
+        raise
+
+
+def obtener_linea_sin_medida(id_linea: int) -> Optional[Dict[str, Any]]:
+    """Obtiene una línea todavía pendiente de medida con datos de su ticket."""
+    sql = """
+        SELECT lt.id_linea, lt.nombre_original_ticket, lt.importe_linea,
+               lt.id_alias, lt.id_producto,
+               p.nombre_estandar AS nombre_producto,
+               e.nombre AS establecimiento,
+               t.fecha_hora AS fecha_ticket
+        FROM kina.lineas_ticket AS lt
+        JOIN kina.transacciones AS t ON t.id_transaccion = lt.id_transaccion
+        LEFT JOIN kina.productos AS p ON p.id_producto = lt.id_producto
+        LEFT JOIN kina.establecimientos AS e
+            ON e.id_establecimiento = t.id_establecimiento
+        WHERE lt.id_linea = %s AND lt.precio_por_base IS NULL
+            AND lt.medida_descartada = FALSE;
+    """
+    try:
+        with _obtener_cursor() as cur:
+            cur.execute(sql, (id_linea,))
+            fila = cur.fetchone()
+            if fila is None or cur.description is None:
+                return None
+            columnas = [descripcion[0] for descripcion in cur.description]
+            return dict(zip(columnas, fila))
+    except Exception as e:
+        logger.error('[OBTENER_LINEA_SIN_MEDIDA] --> error: %s', e)
+        raise
+
+
+def descartar_medida_linea(id_linea: int) -> bool:
+    """Marca como descartada una línea que no recibirá medida."""
+    sql = """
+        UPDATE kina.lineas_ticket
+        SET medida_descartada = TRUE
+        WHERE id_linea = %s AND precio_por_base IS NULL;
+    """
+    try:
+        with _obtener_cursor() as cur:
+            cur.execute(sql, (id_linea,))
+            return cur.rowcount > 0
+    except Exception as e:
+        logger.error('[DESCARTAR_MEDIDA_LINEA] --> error: %s', e)
+        raise
+
+
 #----| Recalcular líneas de un alias
 def recalcular_lineas_alias(id_alias: int) -> int:
     """Recalcula las medidas de todas las líneas asociadas al alias."""
@@ -239,6 +317,7 @@ def recalcular_lineas_alias(id_alias: int) -> int:
         LEFT JOIN kina.alias_productos a ON a.id_alias = lt.id_alias
         LEFT JOIN kina.productos pa ON pa.id_producto = a.id_producto
         WHERE lt.id_alias = %s
+            AND lt.medida_descartada = FALSE
         ORDER BY lt.id_linea;
     """
     sql_actualizar = """

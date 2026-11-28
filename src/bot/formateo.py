@@ -258,6 +258,34 @@ def lista_pendientes_con_ids(
     return texto, ids
 
 
+def lista_lineas_sin_medida(
+        filas: List[Dict[str, Any]], pagina: int = 0) -> str:
+    """Formatea una página de líneas que esperan una medida."""
+    if not filas:
+        return 'No hay líneas pendientes de medida.'
+    lineas = [
+        f"{indice + 1 + pagina * 5}. {fila.get('nombre_original_ticket')} — "
+        f"{fila.get('nombre_producto') or 'Sin producto'} "
+        f"({_formatear_importe(fila.get('importe_linea'))} €)"
+        for indice, fila in enumerate(filas)
+    ]
+    return 'Líneas sin medida\n' + f'Página {pagina + 1}\n' + '\n'.join(lineas)
+
+
+def texto_tarjeta_sin_medida(fila: Dict[str, Any]) -> str:
+    """Formatea el detalle de una línea pendiente de medida."""
+    fecha = fila.get('fecha_ticket')
+    if hasattr(fecha, 'strftime'):
+        fecha = fecha.strftime('%Y-%m-%d %H:%M')
+    return (
+        f"Línea del ticket: {fila.get('nombre_original_ticket')}\n"
+        f"Producto: {fila.get('nombre_producto') or 'Sin producto'}\n"
+        f"Importe: {_formatear_importe(fila.get('importe_linea'))} €\n"
+        f"Establecimiento: {fila.get('establecimiento') or 'Sin establecimiento'}\n"
+        f"Fecha: {fecha or 'Sin fecha'}"
+    )
+
+
 def lista_pendientes_verificacion(
         filas: List[Dict[str, Any]],
         pagina: int = 0) -> str:
