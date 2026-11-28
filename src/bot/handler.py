@@ -29,6 +29,8 @@ from src.bot.formateo import (
 from src.database.transacciones import listar_transacciones_revisar
 from src.database.catalogo import (
     guardar_formato_alias,
+    listar_alias_pendientes,
+    listar_productos_pendientes,
     obtener_formato_alias,
     ultima_medida_alias,
 )
@@ -57,11 +59,14 @@ from src.servicios.pendientes import (
 from src.servicios.revision import (
     actualizar_categoria_producto,
     actualizar_unidad_producto,
+    crear_categoria,
     listar_categorias,
     listar_pendientes_verificacion,
     listar_productos_similares,
     marcar_verificado,
     obtener_detalle_pendiente,
+    renombrar_categoria,
+    renombrar_producto,
 )
 from src.servicios.compra_manual import (
     actualizar_campo,
@@ -1009,27 +1014,28 @@ async def cmd_revisar(
 
 #----| Listar pendientes de verificación
 async def _obtener_pendientes_pagina(
-        pagina: int) -> tuple[list[dict[str, Any]], int, bool]:
-    """Obtiene hasta 10 filas de la página solicitada e indica si hay siguiente."""
+        pagina: int, tipo: str = 'alias') -> tuple[list[dict[str, Any]], int, bool]:
+    """Obtiene una página de una sola lista de pendientes."""
+    if tipo not in ('alias', 'producto'):
+        raise ValueError(f'Tipo de pendiente no válido: {tipo}')
     pagina_actual: int = max(0, pagina)
     while True:
-        filas: list[dict[str, Any]] = await asyncio.to_thread(
-            listar_pendientes_verificacion,
-            offset=pagina_actual * 10,
-            limite=11,
-        )
-        hay_siguiente: bool = len(filas) > 10
-        filas_pagina: list[dict[str, Any]] = filas[:10]
+        listar = (listar_alias_pendientes if tipo == 'alias'
+                  else listar_productos_pendientes)
+        filas = await asyncio.to_thread(listar, (pagina_actual * 10) + 11)
+        for fila in filas:
+            fila['tipo'] = tipo
+        if tipo == 'alias':
+            for fila in filas:
+                detalle = await asyncio.to_thread(
+                    obtener_detalle_pendiente, 'alias', int(fila['id_alias']),
+                )
+                if detalle is not None:
+                    fila['unidad_base'] = detalle.get('unidad_base')
+        inicio = pagina_actual * 10
+        hay_siguiente: bool = len(filas) > inicio + 10
+        filas_pagina: list[dict[str, Any]] = filas[inicio:inicio + 10]
         if filas_pagina or pagina_actual == 0:
-            for fila in filas_pagina:
-                if fila.get('tipo') == 'alias':
-                    detalle = await asyncio.to_thread(
-                        obtener_detalle_pendiente,
-                        'alias',
-                        int(fila['id_alias']),
-                    )
-                    if detalle is not None:
-                        fila['unidad_base'] = detalle.get('unidad_base')
             return filas_pagina, pagina_actual, hay_siguiente
         pagina_actual -= 1
 
@@ -1037,40 +1043,42 @@ async def _obtener_pendientes_pagina(
 def _teclado_pendientes(
         filas: list[dict[str, Any]],
         pagina: int,
-        hay_siguiente: bool = False) -> InlineKeyboardMarkup:
+        hay_siguiente: bool = False,
+        tipo: str = 'alias') -> InlineKeyboardMarkup:
     """Construye el teclado numerado y los controles de paginación."""
     botones: list[list[InlineKeyboardButton]] = []
     for inicio in range(0, len(filas), 5):
         botones.append([
             InlineKeyboardButton(
                 str(indice + 1),
-                callback_data=f'v:{pagina}:{indice + 1}',
+                callback_data=f'v:{tipo}:{pagina}:{indice + 1}',
             )
             for indice in range(inicio, min(inicio + 5, len(filas)))
         ])
     botones.append([
         InlineKeyboardButton(
-            '✅ Todos correctos', callback_data=f'ok:{pagina}',
+            '✅ Todos correctos', callback_data=f'ok:{tipo}:{pagina}',
         ),
     ])
     fila_paginacion: list[InlineKeyboardButton] = []
     if pagina > 0:
         fila_paginacion.append(
-            InlineKeyboardButton('‹ Anterior', callback_data=f'p:{pagina - 1}'),
+            InlineKeyboardButton('‹ Anterior', callback_data=f'p:{tipo}:{pagina - 1}'),
         )
     if hay_siguiente:
         fila_paginacion.append(
-            InlineKeyboardButton('Siguiente ›', callback_data=f'p:{pagina + 1}'),
+            InlineKeyboardButton('Siguiente ›', callback_data=f'p:{tipo}:{pagina + 1}'),
         )
     if fila_paginacion:
         botones.append(fila_paginacion)
     return InlineKeyboardMarkup(botones)
 
 
-async def _mostrar_lista_pendientes(query: Any, pagina: int) -> None:
+async def _mostrar_lista_pendientes(
+        query: Any, pagina: int, tipo: str = 'alias') -> None:
     """Edita el mensaje actual con la página solicitada."""
     filas, pagina_actual, hay_siguiente = await _obtener_pendientes_pagina(
-        pagina,
+        pagina, tipo,
     )
     if not filas:
         await _editar_mensaje_seguro(query, 'No hay pendientes 🎉')
@@ -1079,8 +1087,22 @@ async def _mostrar_lista_pendientes(query: Any, pagina: int) -> None:
     await _editar_mensaje_seguro(
         query,
         texto,
-        _teclado_pendientes(filas, pagina_actual, hay_siguiente),
+        _teclado_pendientes(filas, pagina_actual, hay_siguiente, tipo),
     )
+
+
+async def abrir_pendientes(destino: Any, tipo: str, pagina: int = 0) -> None:
+    """Abre una lista en un mensaje nuevo o edita el mensaje de un callback."""
+    filas, pagina_actual, hay_siguiente = await _obtener_pendientes_pagina(
+        pagina, tipo,
+    )
+    texto = lista_pendientes_con_ids(filas, pagina_actual)[0]
+    teclado = (_teclado_pendientes(filas, pagina_actual, hay_siguiente, tipo)
+               if filas else None)
+    if hasattr(destino, 'edit_message_text'):
+        await _editar_mensaje_seguro(destino, texto, teclado)
+    else:
+        await destino.reply_text(texto, reply_markup=teclado)
 
 
 def _texto_detalle_pendiente(
@@ -1111,8 +1133,8 @@ def _texto_detalle_pendiente(
             f'🧃 Formato Envase: {formato_texto}'
         )
     return (
-        f'Verificando producto\n🍎 Producto: {nombre_producto}\n'
-        f'📦 Categoría: {categoria}\n📏 Unidad base: {unidad}'
+        f'🏷️ Producto: {nombre_producto}\n'
+        f'📦 Categoría: {categoria} · Unidad base: {unidad}'
     )
 
 
@@ -1128,17 +1150,24 @@ def _teclado_detalle(
         tipo: str = 'producto',
         id_item: Optional[int] = None) -> InlineKeyboardMarkup:
     """Construye las acciones de un pendiente."""
+    accion = ('✏️ Renombrar' if tipo == 'producto'
+              else '🍎 Cambiar producto')
+    callback = 'd:rename_product' if tipo == 'producto' else 'd:product'
     filas = [
         [
             InlineKeyboardButton('✅ Correcto', callback_data='d:ok'),
-            InlineKeyboardButton('‹ Volver', callback_data='d:back'),
+            InlineKeyboardButton('‹ Volver', callback_data='d:list'),
         ],
-        [InlineKeyboardButton('🍎 Cambiar producto', callback_data='d:product')],
+        [InlineKeyboardButton(accion, callback_data=callback)],
         [
             InlineKeyboardButton('Categoría', callback_data='d:category'),
             InlineKeyboardButton('Unidad', callback_data='d:unit'),
         ],
     ]
+    if tipo == 'alias':
+        filas.insert(2, [InlineKeyboardButton(
+            '✏️ Renombrar producto', callback_data='d:rename_product',
+        )])
     if tipo == 'alias' and id_item is not None:
         filas.append([InlineKeyboardButton(
             '📏 Formato', callback_data=f'fmt:open:{id_item}',
@@ -1232,14 +1261,12 @@ async def cmd_pendientes(
         return
     _limpiar_espera_nombre(context)
     try:
-        filas, pagina, hay_siguiente = await _obtener_pendientes_pagina(0)
-        if not filas:
-            await update.message.reply_text('No hay pendientes 🎉')
-            return
-        texto = lista_pendientes_con_ids(filas, pagina)[0]
         await update.message.reply_text(
-            texto,
-            reply_markup=_teclado_pendientes(filas, pagina, hay_siguiente),
+            '¿Qué pendientes quieres revisar?',
+            reply_markup=InlineKeyboardMarkup([[
+                InlineKeyboardButton('Alias', callback_data='pend:alias:0'),
+                InlineKeyboardButton('Productos', callback_data='pend:producto:0'),
+            ]]),
         )
     except Exception:
         logger.exception('[BOT] Error al listar pendientes de verificación')
@@ -1303,16 +1330,35 @@ async def manejar_callback_pendientes(
     await query.answer()
 
     try:
+        if dato.startswith('pend:'):
+            _, tipo_lista, pagina_txt = dato.split(':')
+            await abrir_pendientes(query, tipo_lista, int(pagina_txt))
+            return
         if dato.startswith('p:'):
-            await _mostrar_lista_pendientes(query, int(dato.split(':')[1]))
+            partes = dato.split(':')
+            if len(partes) == 3:
+                _, tipo_lista, pagina_txt = partes
+            else:
+                _, pagina_txt = partes
+                tipo_lista = 'alias'
+            await _mostrar_lista_pendientes(
+                query, int(pagina_txt), tipo_lista,
+            )
             return
         if dato.startswith('v:'):
-            _, pagina_txt, numero_txt = dato.split(':')
+            partes = dato.split(':')
+            if len(partes) == 4:
+                _, tipo_lista, pagina_txt, numero_txt = partes
+            else:
+                _, pagina_txt, numero_txt = partes
+                tipo_lista = 'alias'
             pagina: int = int(pagina_txt)
-            filas, pagina_actual, _ = await _obtener_pendientes_pagina(pagina)
+            filas, pagina_actual, _ = await _obtener_pendientes_pagina(
+                pagina, tipo_lista,
+            )
             numero: int = int(numero_txt)
             if numero < 1 or numero > len(filas):
-                await _mostrar_lista_pendientes(query, pagina_actual)
+                await _mostrar_lista_pendientes(query, pagina_actual, tipo_lista)
                 return
             fila: dict[str, Any] = filas[numero - 1]
             tipo: str = str(fila['tipo'])
@@ -1324,17 +1370,30 @@ async def manejar_callback_pendientes(
             )
             return
         if dato.startswith('ok:'):
-            pagina = int(dato.split(':')[1])
-            filas, pagina_actual, _ = await _obtener_pendientes_pagina(pagina)
+            partes = dato.split(':')
+            if len(partes) == 3:
+                _, tipo_lista, pagina_txt = partes
+            else:
+                _, pagina_txt = partes
+                tipo_lista = 'alias'
+            pagina = int(pagina_txt)
+            filas, pagina_actual, _ = await _obtener_pendientes_pagina(
+                pagina, tipo_lista,
+            )
             for fila in filas:
                 await _marcar_fila_verificada(fila)
             user_data.pop('pendientes_revision', None)
-            await _mostrar_lista_pendientes(query, pagina_actual)
+            await _mostrar_lista_pendientes(query, pagina_actual, tipo_lista)
             return
 
         estado: dict[str, Any] = user_data.get(
             'pendientes_revision', {},
         )
+        if dato == 'd:list':
+            await _mostrar_lista_pendientes(
+                query, int(estado['pagina']), str(estado['tipo']),
+            )
+            return
         if dato == 'd:back':
             estado['stage'] = 'detail'
             await _mostrar_detalle_pendiente(
@@ -1350,7 +1409,7 @@ async def manejar_callback_pendientes(
             })
             pagina = int(estado['pagina'])
             user_data.pop('pendientes_revision', None)
-            await _mostrar_lista_pendientes(query, pagina)
+            await _mostrar_lista_pendientes(query, pagina, str(estado['tipo']))
             return
         if dato == 'd:category':
             categorias = await asyncio.to_thread(listar_categorias)
@@ -1361,8 +1420,10 @@ async def manejar_callback_pendientes(
                 )]
                 for categoria in categorias
             ]
-            botones.append([
-                InlineKeyboardButton('‹ Volver', callback_data='d:back'),
+            botones.extend([
+                [InlineKeyboardButton('➕ Nueva categoría', callback_data='cat:new')],
+                [InlineKeyboardButton('✏️ Renombrar categoría', callback_data='cat:rename')],
+                [InlineKeyboardButton('‹ Volver', callback_data='d:back')],
             ])
             estado['stage'] = 'category_edit'
             _renovar_estado(estado)
@@ -1390,11 +1451,7 @@ async def manejar_callback_pendientes(
             return
         if dato == 'd:product':
             if estado.get('tipo') != 'alias':
-                await _editar_mensaje_seguro(
-                    query,
-                    'Este producto no tiene un alias que se pueda reasignar.',
-                    _teclado_detalle(),
-                )
+                await _editar_mensaje_seguro(query, 'Esta opción no está disponible.')
                 return
             detalle = await asyncio.to_thread(
                 obtener_detalle_pendiente,
@@ -1429,7 +1486,63 @@ async def manejar_callback_pendientes(
                 InlineKeyboardMarkup(botones),
             )
             return
+        if dato == 'd:rename_product':
+            estado['stage'] = 'await_rename_product'
+            _renovar_estado(estado)
+            await _editar_mensaje_seguro(
+                query, 'Escribe el nuevo nombre del producto:',
+                InlineKeyboardMarkup([[InlineKeyboardButton(
+                    '‹ Volver', callback_data='d:back',
+                )]]),
+            )
+            return
+        if dato == 'cat:new':
+            estado['category_creation_return_stage'] = estado.get('stage')
+            estado['stage'] = 'await_new_category'
+            _renovar_estado(estado)
+            await _editar_mensaje_seguro(
+                query, 'Escribe el nombre de la nueva categoría:',
+                InlineKeyboardMarkup([[InlineKeyboardButton(
+                    '‹ Volver', callback_data='d:back',
+                )]]),
+            )
+            return
+        if dato == 'cat:rename':
+            categorias = await asyncio.to_thread(listar_categorias)
+            botones = [[InlineKeyboardButton(
+                str(categoria['nombre']),
+                callback_data=f"cat:rename:{categoria['id_categoria']}",
+            )] for categoria in categorias]
+            botones.append([InlineKeyboardButton(
+                '‹ Volver', callback_data='d:back',
+            )])
+            estado['category_return_stage'] = estado.get('stage', 'category_edit')
+            estado['stage'] = 'category_rename_select'
+            _renovar_estado(estado)
+            await _editar_mensaje_seguro(
+                query, 'Selecciona la categoría que quieres renombrar:',
+                InlineKeyboardMarkup(botones),
+            )
+            return
         if dato.startswith('cat:'):
+            partes_cat = dato.split(':')
+            if len(partes_cat) == 3 and partes_cat[1] == 'rename':
+                if estado.get('stage') != 'category_rename_select':
+                    await _editar_mensaje_seguro(query, 'Vuelve a abrir la selección de categorías.')
+                    return
+                estado['id_categoria_renombrar'] = int(partes_cat[2])
+                estado['stage'] = 'await_rename_category'
+                _renovar_estado(estado)
+                await _editar_mensaje_seguro(
+                    query, 'Escribe el nuevo nombre de la categoría:',
+                    InlineKeyboardMarkup([[InlineKeyboardButton(
+                        '‹ Volver', callback_data='d:back',
+                    )]]),
+                )
+                return
+            if estado.get('stage') == 'category_rename_select':
+                await _editar_mensaje_seguro(query, 'Elige una categoría de la lista.')
+                return
             id_categoria: int = int(dato.split(':')[1])
             if estado.get('stage') == 'category_edit':
                 actualizada = await asyncio.to_thread(
@@ -1504,6 +1617,7 @@ async def manejar_callback_pendientes(
                 return
         if dato.startswith('prod:'):
             if estado.get('stage') != 'product_edit':
+                await _editar_mensaje_seguro(query, 'Esta selección ya no está activa.')
                 return
             seleccion: str = dato.split(':')[1]
             if seleccion == 'other':
@@ -1512,6 +1626,9 @@ async def manejar_callback_pendientes(
                 await _editar_mensaje_seguro(
                     query,
                     'Escribe el nombre del producto:',
+                    InlineKeyboardMarkup([[InlineKeyboardButton(
+                        '‹ Volver', callback_data='d:back',
+                    )]]),
                 )
                 return
             await asyncio.to_thread(
@@ -1523,6 +1640,10 @@ async def manejar_callback_pendientes(
                 query, context, 'alias', int(estado['id_item']),
                 int(estado['pagina']),
             )
+            return
+        await _editar_mensaje_seguro(
+            query, 'Esta opción ya no está disponible. Vuelve a la tarjeta.',
+        )
     except Exception:
         logger.exception('[BOT] Error al gestionar pendientes inline')
         try:
@@ -1658,10 +1779,147 @@ async def manejar_texto_producto(
             InlineKeyboardMarkup([botones_unidad]),
         )
         return
-    if estado.get('stage') != 'await_product_name':
+    stage = estado.get('stage')
+    texto_nombre = (update.message.text or '').strip()
+    teclado_volver = InlineKeyboardMarkup([[InlineKeyboardButton(
+        '‹ Volver', callback_data='d:back',
+    )]])
+    if stage == 'await_rename_product':
+        nombre = normalizar_texto(texto_nombre)
+        if not nombre:
+            await _editar_mensaje_revision(
+                context, estado, 'Escribe un nombre de producto válido:',
+                teclado_volver,
+            )
+            return
+        try:
+            resultado = await asyncio.to_thread(
+                renombrar_producto, int(estado['id_producto']), nombre,
+            )
+            if resultado == 'duplicado':
+                await _mostrar_detalle_por_mensaje(
+                    context, estado,
+                    'Ya existe un producto con ese nombre.',
+                )
+            elif resultado == 'no_existe':
+                await _editar_mensaje_revision(
+                    context, estado,
+                    'El producto ya no existe. Abre de nuevo /pendientes.',
+                    teclado_volver,
+                )
+            else:
+                await _mostrar_detalle_por_mensaje(context, estado)
+        except Exception:
+            logger.exception('[BOT] Error al renombrar producto')
+            await _editar_mensaje_revision(
+                context, estado,
+                'No se pudo renombrar el producto. Escribe otro nombre:',
+                teclado_volver,
+            )
+        return
+    if stage == 'await_new_category':
+        if not texto_nombre:
+            await _editar_mensaje_revision(
+                context, estado, 'Escribe un nombre de categoría válido:',
+                teclado_volver,
+            )
+            return
+        try:
+            id_categoria, _creada = await asyncio.to_thread(
+                crear_categoria, texto_nombre,
+            )
+            retorno = estado.pop('category_creation_return_stage', None)
+            if retorno == 'new_category':
+                estado['id_categoria'] = id_categoria
+                estado['stage'] = 'new_unit'
+                _renovar_estado(estado)
+                await _editar_mensaje_revision(
+                    context, estado, 'Selecciona la unidad:',
+                    InlineKeyboardMarkup([
+                        [InlineKeyboardButton(
+                            unidad, callback_data=f'unit:{unidad}',
+                        ) for unidad in ('kg', 'l', 'ud')],
+                        [InlineKeyboardButton('‹ Volver', callback_data='d:back')],
+                    ]),
+                )
+                return
+            actualizada = await asyncio.to_thread(
+                actualizar_categoria_producto,
+                int(estado['id_producto']), id_categoria,
+            )
+            if not actualizada:
+                raise RuntimeError('No se pudo asignar la categoría')
+            await _mostrar_detalle_por_mensaje(context, estado)
+        except Exception:
+            logger.exception('[BOT] Error al crear categoría')
+            await _editar_mensaje_revision(
+                context, estado,
+                'No se pudo crear la categoría. Escribe otro nombre:',
+                teclado_volver,
+            )
+        return
+    if stage == 'await_rename_category':
+        if not texto_nombre:
+            await _editar_mensaje_revision(
+                context, estado, 'Escribe un nombre de categoría válido:',
+                teclado_volver,
+            )
+            return
+        try:
+            resultado = await asyncio.to_thread(
+                renombrar_categoria,
+                int(estado['id_categoria_renombrar']), texto_nombre,
+            )
+            if resultado == 'duplicada':
+                _renovar_estado(estado)
+                await _editar_mensaje_revision(
+                    context, estado,
+                    'Ya existe una categoría con ese nombre. Escribe otro nombre:',
+                    teclado_volver,
+                )
+                return
+            if resultado == 'no_existe':
+                await _editar_mensaje_revision(
+                    context, estado,
+                    'La categoría ya no existe. Abre de nuevo /pendientes.',
+                    teclado_volver,
+                )
+                return
+            retorno = estado.pop('category_return_stage', 'category_edit')
+            id_renombrada = int(estado.pop('id_categoria_renombrar'))
+            if retorno == 'new_category':
+                estado['id_categoria'] = id_renombrada
+                estado['stage'] = 'new_unit'
+                _renovar_estado(estado)
+                await _editar_mensaje_revision(
+                    context, estado, 'Categoría renombrada. Selecciona la unidad:',
+                    InlineKeyboardMarkup([
+                        [InlineKeyboardButton(
+                            unidad, callback_data=f'unit:{unidad}',
+                        ) for unidad in ('kg', 'l', 'ud')],
+                        [InlineKeyboardButton('‹ Volver', callback_data='d:back')],
+                    ]),
+                )
+            else:
+                await _mostrar_detalle_por_mensaje(
+                    context, estado, 'Categoría renombrada.',
+                )
+        except Exception:
+            logger.exception('[BOT] Error al renombrar categoría')
+            await _editar_mensaje_revision(
+                context, estado,
+                'No se pudo renombrar la categoría. Escribe otro nombre:',
+                teclado_volver,
+            )
+        return
+    if stage != 'await_product_name':
         return
     nombre_producto: str = normalizar_texto(update.message.text or '')
     if not nombre_producto:
+        await _editar_mensaje_revision(
+            context, estado, 'Escribe un nombre de producto válido:',
+            teclado_volver,
+        )
         return
     try:
         id_producto = await asyncio.to_thread(
@@ -1687,8 +1945,10 @@ async def manejar_texto_producto(
             )]
             for categoria in categorias
         ]
-        botones.append([
-            InlineKeyboardButton('‹ Volver', callback_data='d:back'),
+        botones.extend([
+            [InlineKeyboardButton('➕ Nueva categoría', callback_data='cat:new')],
+            [InlineKeyboardButton('✏️ Renombrar categoría', callback_data='cat:rename')],
+            [InlineKeyboardButton('‹ Volver', callback_data='d:back')],
         ])
         await _editar_mensaje_revision(
             context,
@@ -1706,25 +1966,30 @@ async def manejar_texto_producto(
 
 async def _mostrar_detalle_por_mensaje(
         context: ContextTypes.DEFAULT_TYPE,
-        estado: dict[str, Any]) -> None:
+        estado: dict[str, Any], aviso: Optional[str] = None) -> None:
     """Actualiza el mensaje del flujo tras procesar un nombre escrito."""
+    tipo = str(estado.get('tipo', 'alias'))
     detalle = await asyncio.to_thread(
-        obtener_detalle_pendiente, 'alias', int(estado['id_item']),
+        obtener_detalle_pendiente, tipo, int(estado['id_item']),
     )
     if detalle is None:
         raise LookupError('No se encontró el alias seleccionado')
-    formato = await asyncio.to_thread(
-        obtener_formato_alias, int(estado['id_item']),
+    formato = (
+        await asyncio.to_thread(obtener_formato_alias, int(estado['id_item']))
+        if tipo == 'alias' else None
     )
-    estado['tipo'] = 'alias'
+    estado['tipo'] = tipo
     estado['id_producto'] = int(detalle['id_producto'])
     estado['stage'] = 'detail'
     _renovar_estado(estado)
+    texto = _texto_detalle_pendiente(detalle, formato)
+    if aviso:
+        texto = f'{texto}\n\n{aviso}'
     await _editar_mensaje_revision(
         context,
         estado,
-        _texto_detalle_pendiente(detalle, formato),
-        _teclado_detalle('alias', int(estado['id_item'])),
+        texto,
+        _teclado_detalle(tipo, int(estado['id_item'])),
     )
 
 
