@@ -40,8 +40,8 @@ def resumen_ticket(resultado: Dict[str, Any]) -> str:
         f"Ticket de {resultado.get('establecimiento', 'desconocido')}: "
         f"{_formatear_importe(resultado.get('importe_total'))} €. "
         f"Líneas guardadas: {resultado.get('lineas_guardadas', 0)}, "
-        f"sin producto: {resultado.get('lineas_sin_producto', 0)}, "
-        f"sin medida: {resultado.get('lineas_sin_medida', 0)}."
+        f"Sin producto: {resultado.get('lineas_sin_producto', 0)}, "
+        f"Sin medida: {resultado.get('lineas_sin_medida', 0)}."
     )
     avisos: List[str] = []
     descuadre: float = float(resultado.get('descuadre') or 0)
@@ -90,7 +90,7 @@ def lista_tickets_revisar(filas: List[Dict[str, Any]]) -> str:
     for indice, fila in enumerate(filas, start=1):
         lineas.append(
             f"{indice}. #{fila.get('id_transaccion')} - "
-            f"{fila.get('fecha_hora')} - {fila.get('establecimiento')} - "
+            f"{fila.get('fecha_hora')} - {fila.get('nombre_establecimiento')} - "
             f"{_formatear_importe(fila.get('importe_total'))} €"
         )
     return '\n'.join(lineas)
