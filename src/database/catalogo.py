@@ -7,6 +7,7 @@ import logging
 from contextlib import contextmanager
 #--| Mis imports
 from src.database.conexdb import gestionar_conexion
+from src.servicios.normalizacion import normalizar_texto
 from src.utils.logger import logger_personalizado
 
 #----| Logger personalizado
@@ -57,6 +58,91 @@ def insertar_categoria(nombre_categoria: str) -> Optional[int]:
                 return fila[0]
     except Exception as e:
         logger.error('[CATALOGO] --> Error al insertar categoría: %s', e)
+        raise
+
+
+def crear_categoria(nombre: str) -> Tuple[int, bool]:
+    """Crea una categoría normalizada o devuelve la existente (sin distinguir mayúsculas)."""
+    nombre_limpio = nombre.strip().lower()
+    if not nombre_limpio:
+        raise ValueError('El nombre de la categoría no puede estar vacío')
+    sql = """
+        INSERT INTO kina.Categorias (nombre) VALUES (%s)
+        ON CONFLICT ((lower(nombre))) DO NOTHING
+        RETURNING id_categoria;
+    """
+    try:
+        with _obtener_cursor() as cur:
+            cur.execute(sql, (nombre_limpio,))
+            fila = cur.fetchone()
+            if fila is not None:
+                return fila[0], True
+            cur.execute(
+                'SELECT id_categoria FROM kina.Categorias WHERE lower(nombre) = %s;',
+                (nombre_limpio,),
+            )
+            fila = cur.fetchone()
+            if fila is None:
+                raise RuntimeError('No se pudo obtener la categoría creada')
+            return fila[0], False
+    except Exception as e:
+        logger.error('[CATALOGO] --> Error al crear categoría: %s', e)
+        raise
+
+
+def renombrar_categoria(id_categoria: int, nuevo_nombre: str) -> str:
+    """Renombra categoría; devuelve 'ok', 'no_existe' o 'duplicada'."""
+    nombre_limpio = nuevo_nombre.strip().lower()
+    if not nombre_limpio:
+        raise ValueError('El nombre de la categoría no puede estar vacío')
+    try:
+        with _obtener_cursor() as cur:
+            cur.execute(
+                'SELECT id_categoria FROM kina.Categorias WHERE id_categoria = %s;',
+                (id_categoria,),
+            )
+            if cur.fetchone() is None:
+                return 'no_existe'
+            cur.execute(
+                '''SELECT id_categoria FROM kina.Categorias
+                   WHERE lower(nombre) = %s AND id_categoria <> %s;''',
+                (nombre_limpio, id_categoria),
+            )
+            if cur.fetchone() is not None:
+                return 'duplicada'
+            cur.execute(
+                'UPDATE kina.Categorias SET nombre = %s WHERE id_categoria = %s;',
+                (nombre_limpio, id_categoria),
+            )
+            return 'ok'
+    except Exception as e:
+        logger.error('[CATALOGO] --> Error al renombrar categoría: %s', e)
+        raise
+
+
+def renombrar_producto(id_producto: int, nuevo_nombre: str) -> str:
+    """Renombra producto normalizando su nombre y evitando duplicados."""
+    nombre_limpio = normalizar_texto(nuevo_nombre)
+    if not nombre_limpio:
+        raise ValueError('El nombre del producto no puede estar vacío')
+    try:
+        with _obtener_cursor() as cur:
+            cur.execute(
+                'SELECT id_producto FROM kina.Productos WHERE id_producto = %s;',
+                (id_producto,),
+            )
+            if cur.fetchone() is None:
+                return 'no_existe'
+            id_existente = buscar_producto_por_nombre(nombre_limpio)
+            if id_existente is not None and id_existente != id_producto:
+                return 'duplicado'
+            cur.execute(
+                'UPDATE kina.Productos SET nombre_estandar = %s WHERE id_producto = %s;',
+                (nombre_limpio, id_producto),
+            )
+            return 'ok'
+    except Exception as e:
+        logger.error('[CATALOGO] --> Error al renombrar producto: %s', e)
         raise
 
 

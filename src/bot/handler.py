@@ -1094,24 +1094,25 @@ def _texto_detalle_pendiente(
         modo = formato.get('formato_modo') if formato else None
         if modo == 'fijo':
             formato_texto = (
-                f"Fijo, {_formatear_cantidad(formato.get('formato_cantidad'))} "
+                f"Fijo - {_formatear_cantidad(formato.get('formato_cantidad'))} "
                 f"{formato.get('formato_unidad')} por unidad"
             )
         elif modo == 'variable':
             formato_texto = 'Variable (se pregunta en cada ticket)'
         elif unidad in ('kg', 'l'):
-            formato_texto = 'falta (sin él no se calcula el €/kg)'
+            formato_texto = 'Falta (Sin él no se calcula el €/kg o €/l)'
         else:
             formato_texto = 'Sin formato'
         return (
-            f"🏷 Alias: {detalle['alias']}\n"
-            f'➜ Producto: {nombre_producto}\n'
-            f'📦 Categoría: {categoria} · Unidad base: {unidad}\n'
-            f'📏 Formato: {formato_texto}'
+            f"🏷️ Alias: {detalle['alias']}\n"
+            f'🍎 Producto: {nombre_producto}\n'
+            f'📦 Categoría: {categoria}\n'
+            f'📏 Unidad base: {unidad}\n'
+            f'🧃 Formato Envase: {formato_texto}'
         )
     return (
-        f'Verificando producto\n➜ Producto: {nombre_producto}\n'
-        f'📦 Categoría: {categoria} · Unidad base: {unidad}'
+        f'Verificando producto\n🍎 Producto: {nombre_producto}\n'
+        f'📦 Categoría: {categoria}\n📏 Unidad base: {unidad}'
     )
 
 
@@ -1132,7 +1133,7 @@ def _teclado_detalle(
             InlineKeyboardButton('✅ Correcto', callback_data='d:ok'),
             InlineKeyboardButton('‹ Volver', callback_data='d:back'),
         ],
-        [InlineKeyboardButton('➜ Cambiar producto', callback_data='d:product')],
+        [InlineKeyboardButton('🍎 Cambiar producto', callback_data='d:product')],
         [
             InlineKeyboardButton('Categoría', callback_data='d:category'),
             InlineKeyboardButton('Unidad', callback_data='d:unit'),

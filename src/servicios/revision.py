@@ -5,6 +5,9 @@ import logging
 from typing import Dict, List, Any, Optional
 #--| Mis imports
 from src.database.catalogo import (
+    crear_categoria as _crear_categoria,
+    renombrar_categoria as _renombrar_categoria,
+    renombrar_producto as _renombrar_producto,
     actualizar_categoria_producto as _actualizar_categoria_producto,
     actualizar_unidad_producto as _actualizar_unidad_producto,
     listar_alias_pendientes,
@@ -21,6 +24,18 @@ from src.utils.logger import logger_personalizado
 logger: logging.Logger = logger_personalizado('sv-revision', 'revision.log')
 
 ## -- ## -- ## -- ## --| FUNCIONES |-- ## -- ## -- ## -- ##
+def crear_categoria(nombre: str) -> tuple[int, bool]:
+    return _crear_categoria(nombre)
+
+
+def renombrar_categoria(id_categoria: int, nuevo_nombre: str) -> str:
+    return _renombrar_categoria(id_categoria, nuevo_nombre)
+
+
+def renombrar_producto(id_producto: int, nuevo_nombre: str) -> str:
+    return _renombrar_producto(id_producto, nuevo_nombre)
+
+
 #----| Actualizar categoría de producto
 def actualizar_categoria_producto(id_producto: int, id_categoria: int) -> bool:
     """Actualiza la categoría de un producto."""
