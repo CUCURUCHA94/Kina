@@ -31,7 +31,7 @@ def procesar_pendiente(
 
     marcar_procesando(id_pendiente)
     try:
-        contenido: bytes = descargar(pendiente['file_id'])
+        contenido: bytes = descargar(pendiente['telegram_file_id'])
         imagen_base64: str = base64.b64encode(contenido).decode('ascii')
         fecha_forzada = pendiente.get('fecha_forzada')
         if fecha_forzada is not None and not isinstance(fecha_forzada, date):

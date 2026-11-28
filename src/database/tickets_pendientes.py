@@ -19,7 +19,8 @@ def crear_pendiente(
     """Crea un ticket pendiente y devuelve su identificador."""
     sql = """
         INSERT INTO kina.Tickets_Pendientes
-            (file_id, chat_id, message_id, fecha_forzada, estado, intentos)
+            (telegram_file_id, chat_id, message_id, fecha_forzada, estado,
+             intentos)
         VALUES (%s, %s, %s, %s, 'pendiente', 0)
         RETURNING id_pendiente;
     """

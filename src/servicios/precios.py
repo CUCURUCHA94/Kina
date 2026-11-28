@@ -124,7 +124,7 @@ def contar_sin_medida(id_producto: int) -> int:
         SELECT COUNT(*)
         FROM kina.lineas_ticket
         WHERE id_producto = %s
-            AND precio_unitario_medida IS NULL;
+            AND precio_por_base IS NULL;
     """
     with gestionar_conexion() as conexion:
         with conexion.cursor() as cursor:

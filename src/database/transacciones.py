@@ -7,7 +7,9 @@ from typing import Optional, List, Dict, Any
 import logging
 from contextlib import contextmanager
 #--| Mis imports
+from src.database.catalogo import obtener_formato_alias
 from src.database.conexdb import gestionar_conexion
+from src.servicios.medidas import calcular_medida, convertir_a_base
 from src.utils.logger import logger_personalizado
 
 #----| Logger personalizado
@@ -118,16 +120,47 @@ def insertar_linea(id_transaccion: int, id_producto: Optional[int], id_alias: Op
     """
     sql = """
         INSERT INTO kina.lineas_ticket
-        (id_transaccion, id_producto, id_alias, nombre_original_ticket, cantidad, unidad_medida, precio_unitario_medida, importe_linea)
-        VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+        (id_transaccion, id_producto, id_alias, nombre_original_ticket, cantidad,
+         unidad_medida, precio_unitario_medida, importe_linea, cantidad_medida,
+         unidad_base, precio_por_base)
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
         RETURNING id_linea;
     """
     try:
+        formato = (
+            obtener_formato_alias(id_alias)
+            if id_alias is not None else None
+        )
+        cantidad_medida: Optional[float] = None
+        unidad_base: Optional[str] = None
+        precio_por_base: Optional[float] = None
         with _obtener_cursor(cursor) as cur:
+            unidad_producto: Optional[str] = None
+            if id_producto is not None:
+                cur.execute(
+                    'SELECT unidad_base FROM kina.productos '
+                    'WHERE id_producto = %s;',
+                    (id_producto,),
+                )
+                producto = cur.fetchone()
+                if producto is not None:
+                    unidad_producto = producto[0]
+            medida = calcular_medida(
+                cantidad,
+                unidad_medida,
+                formato.get('formato_modo') if formato else None,
+                formato.get('formato_cantidad') if formato else None,
+                formato.get('formato_unidad') if formato else None,
+            )
+            if medida is not None and medida[1] == unidad_producto:
+                cantidad_medida, unidad_base = medida
+                precio_por_base = importe_linea / cantidad_medida
             cur.execute(
                 sql,
                 (id_transaccion, id_producto, id_alias, nombre_original_ticket,
-                    cantidad, unidad_medida, precio_unitario_medida, importe_linea))
+                    cantidad, unidad_medida, precio_unitario_medida,
+                    importe_linea, cantidad_medida, unidad_base,
+                    precio_por_base))
             fila = cur.fetchone()
             if fila is None:
                 raise RuntimeError('Fallo al obtener id linea')
@@ -135,6 +168,125 @@ def insertar_linea(id_transaccion: int, id_producto: Optional[int], id_alias: Op
             return id_linea
     except Exception as e:
         logger.error('[INSERTAR_LINEA] --> error: %s', e)
+        raise
+
+
+#----| Aplicar medida manual a línea
+def aplicar_medida_linea(id_linea: int, cantidad: float, unidad: str) -> bool:
+    """Guarda la medida indicada si coincide con la unidad base del producto."""
+    sql_linea = """
+        SELECT lt.importe_linea, p.unidad_base
+        FROM kina.lineas_ticket lt
+        JOIN kina.productos p ON p.id_producto = lt.id_producto
+        WHERE lt.id_linea = %s;
+    """
+    sql_actualizar = """
+        UPDATE kina.lineas_ticket
+        SET cantidad_medida = %s, unidad_base = %s, precio_por_base = %s
+        WHERE id_linea = %s;
+    """
+    try:
+        cantidad_medida, unidad_base = convertir_a_base(cantidad, unidad)
+        if cantidad_medida <= 0:
+            raise ValueError('La cantidad debe ser positiva')
+        with _obtener_cursor() as cur:
+            cur.execute(sql_linea, (id_linea,))
+            fila = cur.fetchone()
+            if fila is None or fila[1] != unidad_base:
+                return False
+            precio_por_base = float(fila[0]) / cantidad_medida
+            cur.execute(
+                sql_actualizar,
+                (cantidad_medida, unidad_base, precio_por_base, id_linea),
+            )
+            return cur.rowcount > 0
+    except Exception as e:
+        logger.error('[APLICAR_MEDIDA_LINEA] --> error: %s', e)
+        raise
+
+
+#----| Listar líneas sin precio por unidad base
+def listar_lineas_sin_medida(id_transaccion: int) -> List[Dict[str, Any]]:
+    """Lista las líneas de una transacción que aún no tienen medida calculada."""
+    sql = """
+        SELECT id_linea, id_producto, id_alias, nombre_original_ticket,
+               cantidad, unidad_medida, precio_unitario_medida, importe_linea,
+               cantidad_medida, unidad_base, precio_por_base
+        FROM kina.lineas_ticket
+        WHERE id_transaccion = %s AND precio_por_base IS NULL
+        ORDER BY id_linea;
+    """
+    try:
+        with _obtener_cursor() as cur:
+            cur.execute(sql, (id_transaccion,))
+            if cur.description is None:
+                return []
+            columnas = [descripcion[0] for descripcion in cur.description]
+            return [dict(zip(columnas, fila)) for fila in cur.fetchall()]
+    except Exception as e:
+        logger.error('[LISTAR_LINEAS_SIN_MEDIDA] --> error: %s', e)
+        raise
+
+
+#----| Recalcular líneas de un alias
+def recalcular_lineas_alias(id_alias: int) -> int:
+    """Recalcula las medidas de todas las líneas asociadas al alias."""
+    sql_listar = """
+        SELECT lt.id_linea, lt.cantidad, lt.unidad_medida, lt.importe_linea,
+               COALESCE(p.unidad_base, pa.unidad_base) AS unidad_producto
+        FROM kina.lineas_ticket lt
+        LEFT JOIN kina.productos p ON p.id_producto = lt.id_producto
+        LEFT JOIN kina.alias_productos a ON a.id_alias = lt.id_alias
+        LEFT JOIN kina.productos pa ON pa.id_producto = a.id_producto
+        WHERE lt.id_alias = %s
+        ORDER BY lt.id_linea;
+    """
+    sql_actualizar = """
+        UPDATE kina.lineas_ticket
+        SET cantidad_medida = %s, unidad_base = %s, precio_por_base = %s
+        WHERE id_linea = %s;
+    """
+    try:
+        formato = obtener_formato_alias(id_alias)
+        with _obtener_cursor() as cur:
+            cur.execute(sql_listar, (id_alias,))
+            if cur.description is None:
+                return 0
+            columnas = [descripcion[0] for descripcion in cur.description]
+            lineas = [
+                dict(zip(columnas, fila)) for fila in cur.fetchall()
+            ]
+            actualizadas = 0
+            for linea in lineas:
+                medida = calcular_medida(
+                    linea['cantidad'],
+                    linea['unidad_medida'],
+                    formato.get('formato_modo') if formato else None,
+                    formato.get('formato_cantidad') if formato else None,
+                    formato.get('formato_unidad') if formato else None,
+                )
+                cantidad_medida: Optional[float] = None
+                unidad_base: Optional[str] = None
+                precio_por_base: Optional[float] = None
+                if (
+                    medida is not None
+                    and medida[1] == linea['unidad_producto']
+                ):
+                    cantidad_medida, unidad_base = medida
+                    precio_por_base = (
+                        float(linea['importe_linea']) / cantidad_medida
+                    )
+                cur.execute(
+                    sql_actualizar,
+                    (
+                        cantidad_medida, unidad_base, precio_por_base,
+                        linea['id_linea'],
+                    ),
+                )
+                actualizadas += cur.rowcount
+            return actualizadas
+    except Exception as e:
+        logger.error('[RECALCULAR_LINEAS_ALIAS] --> error: %s', e)
         raise
 
 #----| Asignar producto a linea

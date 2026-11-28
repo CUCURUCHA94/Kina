@@ -59,23 +59,6 @@ CREATE TABLE IF NOT EXISTS kina.Alias_Productos (
 );
 CREATE INDEX IF NOT EXISTS alias_pendientes ON kina.Alias_Productos (verificado) WHERE verificado = FALSE;
 
---| #--#--# TICKETS PENDIENTES #--#--# |--
-CREATE TABLE IF NOT EXISTS kina.Tickets_Pendientes (
-    id_pendiente SERIAL PRIMARY KEY,
-    telegram_file_id TEXT NOT NULL,
-    chat_id BIGINT,
-    message_id BIGINT,
-    estado TEXT NOT NULL DEFAULT 'pendiente'
-        CHECK (estado IN ('pendiente', 'procesando', 'procesado', 'error')),
-    intentos INT NOT NULL DEFAULT 0,
-    error TEXT,
-    fecha_forzada DATE,
-    id_transaccion INT NULL,
-    fecha_creacion TIMESTAMPTZ DEFAULT NOW(),
-    FOREIGN KEY (id_transaccion)
-        REFERENCES kina.Transacciones(id_transaccion) ON DELETE SET NULL
-);
-
 --| #--#--# TRANSACCIONES #--#--# |--
 CREATE TABLE IF NOT EXISTS kina.Transacciones (
     id_transaccion SERIAL PRIMARY KEY,
@@ -92,6 +75,23 @@ CREATE TABLE IF NOT EXISTS kina.Transacciones (
     CHECK (importe_total >= 0)
 );
 CREATE UNIQUE INDEX IF NOT EXISTS ticket_duplicado ON kina.Transacciones (hash_ticket) WHERE hash_ticket IS NOT NULL;
+
+--| #--#--# TICKETS PENDIENTES #--#--# |--
+CREATE TABLE IF NOT EXISTS kina.Tickets_Pendientes (
+    id_pendiente SERIAL PRIMARY KEY,
+    telegram_file_id TEXT NOT NULL,
+    chat_id BIGINT,
+    message_id BIGINT,
+    estado TEXT NOT NULL DEFAULT 'pendiente'
+        CHECK (estado IN ('pendiente', 'procesando', 'procesado', 'error')),
+    intentos INT NOT NULL DEFAULT 0,
+    error TEXT,
+    fecha_forzada DATE,
+    id_transaccion INT NULL,
+    fecha_creacion TIMESTAMPTZ DEFAULT NOW(),
+    FOREIGN KEY (id_transaccion)
+        REFERENCES kina.Transacciones(id_transaccion) ON DELETE SET NULL
+);
 
 --| #--#--# LINEAS TICKET #--#--# |--
 CREATE TABLE IF NOT EXISTS kina.Lineas_Ticket (
