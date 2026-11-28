@@ -458,7 +458,6 @@ async def _manejar_callback_formato(
             )
             if not guardado:
                 raise RuntimeError('No se pudo guardar el formato variable')
-            await asyncio.to_thread(recalcular_lineas_alias, id_alias)
             await _mostrar_detalle_alias(query, context, estado)
             return
         if modo == 'fijo':
@@ -751,6 +750,7 @@ async def cmd_ayuda(
         '/clasificar - Clasificar líneas pendientes\n'
         '/revisar - Ver tickets por revisar\n'
         '/pendientes - Ver elementos por verificar\n'
+        '/cancelar - Cancelar acción en curso\n'
         '/verificado <alias|producto> <id> - Marcar un elemento verificado\n'
         '/compra <texto> - Registrar una compra manual\n'
         '/precio <texto> - Consultar el precio de un producto\n'
@@ -955,7 +955,7 @@ async def reintentar_pendientes_job(
 async def cmd_cancelar(
         update: Update,
         context: ContextTypes.DEFAULT_TYPE) -> None:
-    """Limpia el estado de revisión pendiente y confirma la cancelación."""
+    """Limpia el estado de revisión pendiente, compra manual, medida y formato."""
     if (update.effective_user is None
             or update.effective_user.id != settings.TELEGRAM_USER_ID):
         return
@@ -963,6 +963,8 @@ async def cmd_cancelar(
         return
     user_data = _obtener_user_data(context)
     user_data.pop('pendientes_revision', None)
+    user_data.pop('compra_manual', None)
+    user_data.pop('medida_actual', None)
     await update.message.reply_text('Cancelado')
 
 
