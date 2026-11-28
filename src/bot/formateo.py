@@ -24,6 +24,33 @@ def _formatear_importe(importe: Any) -> str:
     )
 
 
+#----| Formatear borrador de compra
+def formatear_borrador(borrador: Dict[str, Any]) -> str:
+    """Muestra los campos de una compra manual y señala los datos ausentes."""
+    campos = (
+        ('Producto', 'producto'),
+        ('Establecimiento', 'establecimiento'),
+        ('Importe', 'importe_total'),
+        ('Cantidad', 'cantidad'),
+        ('Unidad', 'unidad'),
+        ('Fecha', 'fecha'),
+    )
+    lineas: List[str] = []
+    for etiqueta, campo in campos:
+        valor = borrador.get(campo)
+        if valor is None or (
+                isinstance(valor, str) and not valor.strip()):
+            texto = '❓'
+        elif campo == 'importe_total':
+            texto = f'{_formatear_importe(valor)} €'
+        elif campo == 'cantidad':
+            texto = f'{float(valor):g}'.replace('.', ',')
+        else:
+            texto = str(valor)
+        lineas.append(f'{etiqueta}: {texto}')
+    return '\n'.join(lineas)
+
+
 #----| Resumir ticket
 def resumen_ticket(resultado: Dict[str, Any]) -> str:
     """Formatea el resultado de procesar un ticket.
