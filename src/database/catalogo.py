@@ -235,6 +235,38 @@ def listar_productos() -> List[Dict[str, Any]]:
         raise
 
 
+#----| Listar productos similares
+def listar_productos_similares(
+        texto: str, limite: int = 5) -> List[Dict[str, Any]]:
+    """Devuelve productos cuyo nombre contiene el texto indicado.
+
+    Args:
+        texto: Subcadena a buscar, sin distinguir mayúsculas y minúsculas.
+        limite: Número máximo de productos devueltos.
+    Returns:
+        Lista de productos con id_producto, nombre_estandar y unidad_base.
+    """
+    if not texto:
+        return []
+    sql = """
+        SELECT id_producto, nombre_estandar, unidad_base
+        FROM kina.Productos
+        WHERE nombre_estandar ILIKE %s
+        ORDER BY nombre_estandar
+        LIMIT %s;
+    """
+    try:
+        with _obtener_cursor() as cur:
+            cur.execute(sql, (f'%{texto}%', limite))
+            if cur.description is None:
+                return []
+            cols = [desc[0] for desc in cur.description]
+            return [dict(zip(cols, fila)) for fila in cur.fetchall()]
+    except Exception as e:
+        logger.error('[CATALOGO] --> Error al listar productos similares: %s', e)
+        raise
+
+
 #----| Listar categorías
 def listar_categorias() -> List[Dict[str, Any]]:
     """Devuelve todas las categorías con id y nombre.
@@ -318,6 +350,60 @@ def listar_productos_pendientes(limite: int = 50) -> List[Dict[str, Any]]:
             return [dict(zip(cols, fila)) for fila in cur.fetchall()]
     except Exception as e:
         logger.error('[CATALOGO] --> Error al listar productos pendientes: %s', e)
+        raise
+
+
+#----| Actualizar categoría de producto
+def actualizar_categoria_producto(
+        id_producto: int, id_categoria: int) -> bool:
+    """Actualiza la categoría de un producto.
+
+    Args:
+        id_producto: Identificador del producto.
+        id_categoria: Identificador de la nueva categoría.
+    Returns:
+        True si se actualizó una fila; False si el producto no existe.
+    """
+    sql = """
+        UPDATE kina.Productos
+        SET id_categoria = %s
+        WHERE id_producto = %s;
+    """
+    try:
+        with _obtener_cursor() as cur:
+            cur.execute(sql, (id_categoria, id_producto))
+            return cur.rowcount > 0
+    except Exception as e:
+        logger.error('[CATALOGO] --> Error al actualizar categoría de producto: %s', e)
+        raise
+
+
+#----| Actualizar unidad de producto
+def actualizar_unidad_producto(
+        id_producto: int, unidad_base: str) -> bool:
+    """Actualiza la unidad base si es válida.
+
+    Args:
+        id_producto: Identificador del producto.
+        unidad_base: Unidad base permitida ('kg', 'l' o 'ud').
+    Returns:
+        True si se actualizó una fila; False si la unidad no es válida o el
+        producto no existe.
+    """
+    if unidad_base not in ('kg', 'l', 'ud'):
+        logger.warning('[CATALOGO] --> Unidad base no válida: %s', unidad_base)
+        return False
+    sql = """
+        UPDATE kina.Productos
+        SET unidad_base = %s
+        WHERE id_producto = %s;
+    """
+    try:
+        with _obtener_cursor() as cur:
+            cur.execute(sql, (unidad_base, id_producto))
+            return cur.rowcount > 0
+    except Exception as e:
+        logger.error('[CATALOGO] --> Error al actualizar unidad de producto: %s', e)
         raise
 
 
