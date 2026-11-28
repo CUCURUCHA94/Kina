@@ -72,7 +72,6 @@ class Settings:
 
     #----| Validación (se ejecuta al importar settings)
     _obligatorias = {
-        'DB_PASSWORD': DB_PASSWORD,
         'TELEGRAM_BOT_TOKEN': TELEGRAM_BOT_TOKEN,
         'TELEGRAM_USER_ID': TELEGRAM_USER_ID,
     }

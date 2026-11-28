@@ -40,6 +40,37 @@ from src.bot import graficos
 # pylint: disable=unused-argument
 logger: logging.Logger = logger_personalizado('bot-handler', 'handler.log')
 
+## -- ## -- ## -- ## --| FUNCIONES AUXILIARES|-- ## -- ## -- ## -- ##
+#----| Responder en trozos para evitar límite de Telegram
+async def _responder_en_trozos(
+        update: Update,
+        texto: str,
+        limite: int = 4000) -> None:
+    """Envía un texto largo en varios mensajes sin cortar líneas.
+
+    Args:
+        update: Objeto Update de Telegram.
+        texto: Texto completo a enviar.
+        limite: Longitud máxima de cada trozo (por defecto 4000).
+    """
+    if not texto or update.message is None:
+        return
+    mensaje = update.message
+    lineas: list[str] = texto.splitlines(keepends=True)
+    trozo_actual: list[str] = []
+    longitud_actual: int = 0
+
+    for linea in lineas:
+        if longitud_actual + len(linea) > limite and trozo_actual:
+            await mensaje.reply_text(''.join(trozo_actual))
+            trozo_actual = []
+            longitud_actual = 0
+        trozo_actual.append(linea)
+        longitud_actual += len(linea)
+
+    if trozo_actual:
+        await mensaje.reply_text(''.join(trozo_actual))
+
 ## -- ## -- ## -- ## --| FUNCIONES|-- ## -- ## -- ## -- ##
 #----| Iniciar bot
 async def cmd_start(
@@ -142,7 +173,7 @@ async def cmd_revisar(
         return
     try:
         filas = await asyncio.to_thread(listar_transacciones_revisar)
-        await update.message.reply_text(lista_tickets_revisar(filas))
+        await _responder_en_trozos(update, lista_tickets_revisar(filas))
     except Exception:
         logger.exception('[BOT] Error al listar tickets por revisar')
         await update.message.reply_text('No se pudieron consultar los tickets.')
@@ -160,7 +191,7 @@ async def cmd_pendientes(
         return
     try:
         filas = await asyncio.to_thread(listar_pendientes_verificacion)
-        await update.message.reply_text(lista_pendientes_verificacion(filas))
+        await _responder_en_trozos(update, lista_pendientes_verificacion(filas))
     except Exception:
         logger.exception('[BOT] Error al listar pendientes de verificación')
         await update.message.reply_text(
@@ -232,7 +263,7 @@ async def cmd_gasto(
         return
     try:
         filas = await asyncio.to_thread(gasto_por_mes, meses)
-        await update.message.reply_text(texto_gasto_mensual(filas))
+        await _responder_en_trozos(update, texto_gasto_mensual(filas))
     except Exception:
         logger.exception('[BOT] Error al consultar el gasto mensual')
         await update.message.reply_text('No se pudo consultar el gasto mensual.')
@@ -271,7 +302,8 @@ async def cmd_categorias(
             fecha_desde.isoformat(),
             fecha_hasta_consulta.isoformat(),
         )
-        await update.message.reply_text(
+        await _responder_en_trozos(
+            update,
             texto_gasto_por_categoria(
                 filas, fecha_desde.isoformat(), hoy.isoformat(),
             )
@@ -319,7 +351,8 @@ async def cmd_establecimientos(
             fecha_desde.isoformat(),
             fecha_hasta_consulta.isoformat(),
         )
-        await update.message.reply_text(
+        await _responder_en_trozos(
+            update,
             texto_gasto_por_establecimiento(
                 filas, fecha_desde.isoformat(), hoy.isoformat(),
             )
