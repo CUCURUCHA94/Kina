@@ -181,3 +181,42 @@ def texto_gasto_por_establecimiento(
             f"{_formatear_importe(fila.get('total'))} €"
         )
     return '\n'.join(lineas)
+
+
+#----| Listar pendientes de verificación
+def lista_pendientes_verificacion(filas: List[Dict[str, Any]]) -> str:
+    """Formatea alias y productos pendientes de verificación.
+
+    Args:
+        filas: Elementos pendientes con tipo, identificador y datos asociados.
+    Returns:
+        Lista numerada o mensaje si no hay elementos pendientes.
+    """
+    if not filas:
+        return 'No hay nada pendiente de verificar.'
+    lineas: List[str] = []
+    for indice, fila in enumerate(filas, start=1):
+        if fila.get('tipo') == 'alias':
+            establecimiento: str = (
+                str(fila.get('nombre_establecimiento'))
+                if fila.get('nombre_establecimiento') is not None
+                else 'cualquiera'
+            )
+            lineas.append(
+                f'{indice}. Alias #{fila.get("id_alias")}: '
+                f'"{fila.get("alias")}" -> {fila.get("nombre_estandar")}; '
+                f'establecimiento: {establecimiento}; '
+                f'confianza: {fila.get("confianza")}'
+            )
+        elif fila.get('tipo') == 'producto':
+            categoria: str = (
+                str(fila.get('nombre_categoria'))
+                if fila.get('nombre_categoria') is not None
+                else 'sin categoría'
+            )
+            lineas.append(
+                f'{indice}. Producto #{fila.get("id_producto")}: '
+                f'{fila.get("nombre_estandar")} '
+                f'({fila.get("unidad_base")}); categoría: {categoria}'
+            )
+    return '\n'.join(lineas) if lineas else 'No hay nada pendiente de verificar.'
