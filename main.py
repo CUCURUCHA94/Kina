@@ -18,15 +18,18 @@ from src.bot.handler import (
     cmd_cancelar,
     cmd_categorias,
     cmd_clasificar,
+    cmd_compra,
     cmd_establecimientos,
     cmd_gasto,
     cmd_pendientes,
+    cmd_precio,
     cmd_revisar,
     cmd_start,
     cmd_verificado,
     manejar_callback_pendientes,
     manejar_foto,
     manejar_texto_producto,
+    reintentar_pendientes_job,
 )
 from src.utils.logger import logger_personalizado
 
@@ -43,6 +46,8 @@ def main() -> None:
     aplicacion.add_handler(CommandHandler('start', cmd_start))
     aplicacion.add_handler(CommandHandler('ayuda', cmd_ayuda))
     aplicacion.add_handler(CommandHandler('cancelar', cmd_cancelar))
+    aplicacion.add_handler(CommandHandler('compra', cmd_compra))
+    aplicacion.add_handler(CommandHandler('precio', cmd_precio))
     aplicacion.add_handler(CommandHandler('clasificar', cmd_clasificar))
     aplicacion.add_handler(CommandHandler('revisar', cmd_revisar))
     aplicacion.add_handler(CommandHandler('pendientes', cmd_pendientes))
@@ -63,6 +68,17 @@ def main() -> None:
             filters.TEXT & ~filters.COMMAND,
             manejar_texto_producto,
         ),
+    )
+    if aplicacion.job_queue is None:
+        raise RuntimeError(
+            'JobQueue no disponible; instala python-telegram-bot[job-queue].'
+        )
+    aplicacion.job_queue.run_repeating(
+        reintentar_pendientes_job,
+        interval=300,
+        first=300,
+        name='reintentar_tickets_pendientes',
+        user_id=settings.TELEGRAM_USER_ID,
     )
     logger.info('[BOT] Iniciando polling de Telegram')
     aplicacion.run_polling()
