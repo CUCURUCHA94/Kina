@@ -27,7 +27,7 @@ Reglas:
 - Usa punto decimal (ej: 1,25 -> 1.25). Usa null en campos que no puedas leer con seguridad.
 - No inventes líneas, importes ni fechas; si el ticket es ilegible, devuelve campos en null y lineas vacía ([]).
 - Productos al peso o volumen: cantidad en la unidad indicada (ej: 0.532 kg) y precio_unitario_medida por esa unidad; por unidad usa "ud".
-- Descuentos o devoluciones: línea aparte con importe_linea negativo y su texto en nombre_original_ticket.
+- Descuentos o devoluciones: línea aparte con importe_linea negativo y su texto en nombre_original_ticket. Esas líneas solo se usan para cuadrar el total: no las conviertas a positivo ni las trates como un producto.
 - La suma de importe_linea debe aproximarse a importe_total; si no cuadra, no alteres los datos y devuelve lo que ves.
 """
 

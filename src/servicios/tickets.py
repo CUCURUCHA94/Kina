@@ -22,6 +22,8 @@ from src.utils.logger import logger_personalizado
 #----| Logger personalizado
 logger: logging.Logger = logger_personalizado('sv-tickets', 'tickets.log')
 
+TOLERANCIA_CUADRE: float = 0.05
+
 
 ## -- ## -- ## -- ## --| FUNCIONES |-- ## -- ## -- ## -- ##
 #----| Procesar ticket
@@ -33,7 +35,8 @@ def procesar_ticket(imagen_base64: str) -> Dict[str, Any]:
 
     Returns:
         Dict con claves: id_transaccion, establecimiento, importe_total,
-        lineas_guardadas, lineas_sin_producto, lineas_sin_medida, descuadre.
+        lineas_guardadas, lineas_sin_producto, lineas_sin_medida, descuadre,
+        estado.
         Si es duplicado devuelve {'duplicado': True, 'aviso': ...}.
 
     Raises:
@@ -101,7 +104,14 @@ def procesar_ticket(imagen_base64: str) -> Dict[str, Any]:
     lineas_guardadas: int = 0
     lineas_sin_producto: int = 0
     lineas_sin_medida: int = 0
-    suma_lineas: float = 0.0
+    #Paso 6: comprobar cuadre de importes
+    suma_lineas: float = sum(
+        float(linea.get('importe_linea') or 0.0)
+        for linea in lineas_ticket
+    )
+    diferencia: float = abs(suma_lineas - importe_total)
+    estado: str = 'revisar' if diferencia > TOLERANCIA_CUADRE else 'ok'
+    descuadre: float = round(diferencia, 2) if estado == 'revisar' else 0.0
 
     with gestionar_conexion() as conexion:
         with conexion.cursor() as cursor:
@@ -113,6 +123,7 @@ def procesar_ticket(imagen_base64: str) -> Dict[str, Any]:
                 hash_ticket=hash_ticket,
                 origen='ticket',
                 fecha_hora=fecha_hora,
+                estado=estado,
                 cursor=cursor,
             )
             logger.info(
@@ -134,7 +145,6 @@ def procesar_ticket(imagen_base64: str) -> Dict[str, Any]:
                 importe_linea: float = float(linea.get('importe_linea') or 0.0)
 
                 if importe_linea < 0:
-                    suma_lineas += importe_linea
                     logger.info(
                         '[TICKETS] --> descuento (%s: %s) restado del total',
                         nombre_original, importe_linea,
@@ -170,15 +180,11 @@ def procesar_ticket(imagen_base64: str) -> Dict[str, Any]:
                     cursor=cursor,
                 )
                 lineas_guardadas += 1
-                suma_lineas += importe_linea
 
-    #Paso 6: comprobar cuadre de importes
-    diferencia: float = abs(suma_lineas - importe_total)
-    descuadre: float = round(diferencia, 2) if diferencia > 0.02 else 0.0
-    if descuadre:
+    if estado == 'revisar':
         logger.warning(
-            '[TICKETS] --> descuadre detectado: total=%s suma=%s diff=%s',
-            importe_total, suma_lineas, descuadre,
+            '[TICKETS] --> ticket marcado para revisión manual: diferencia=%s',
+            diferencia,
         )
 
     logger.info(
@@ -194,4 +200,5 @@ def procesar_ticket(imagen_base64: str) -> Dict[str, Any]:
         'lineas_sin_producto': lineas_sin_producto,
         'lineas_sin_medida': lineas_sin_medida,
         'descuadre': descuadre,
+        'estado': estado,
     }
