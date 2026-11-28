@@ -1,0 +1,15 @@
+services:
+  kina:
+    build: .
+    container_name: kina-bot
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      MPLBACKEND: Agg
+    volumes:
+      - ./logs:/app/logs
+
+networks:
+  default:
+    name: postgres_dbnet
+    external: true
