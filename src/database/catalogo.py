@@ -257,3 +257,111 @@ def listar_categorias() -> List[Dict[str, Any]]:
     except Exception as e:
         logger.error('[CATALOGO] --> Error al listar categorías: %s', e)
         raise
+
+
+#----| Listar alias pendientes de verificación
+def listar_alias_pendientes(limite: int = 50) -> List[Dict[str, Any]]:
+    """Devuelve alias sin verificar con los nombres de producto y establecimiento.
+
+    Args:
+        limite: Número máximo de alias pendientes.
+    Returns:
+        Lista de diccionarios con los datos del alias y sus nombres asociados.
+    """
+    sql = """
+        SELECT ap.id_alias, ap.alias, ap.confianza, p.nombre_estandar,
+               e.nombre AS nombre_establecimiento
+        FROM kina.Alias_Productos AS ap
+        JOIN kina.Productos AS p ON p.id_producto = ap.id_producto
+        LEFT JOIN kina.Establecimientos AS e
+            ON e.id_establecimiento = ap.id_establecimiento
+        WHERE ap.verificado = FALSE
+        ORDER BY ap.id_alias
+        LIMIT %s;
+    """
+    try:
+        with _obtener_cursor() as cur:
+            cur.execute(sql, (limite,))
+            if cur.description is None:
+                return []
+            cols = [desc[0] for desc in cur.description]
+            return [dict(zip(cols, fila)) for fila in cur.fetchall()]
+    except Exception as e:
+        logger.error('[CATALOGO] --> Error al listar alias pendientes: %s', e)
+        raise
+
+
+#----| Listar productos pendientes de verificación
+def listar_productos_pendientes(limite: int = 50) -> List[Dict[str, Any]]:
+    """Devuelve productos sin verificar con el nombre de su categoría.
+
+    Args:
+        limite: Número máximo de productos pendientes.
+    Returns:
+        Lista de diccionarios con los datos del producto y su categoría.
+    """
+    sql = """
+        SELECT p.id_producto, p.nombre_estandar, p.unidad_base,
+               c.nombre AS nombre_categoria
+        FROM kina.Productos AS p
+        LEFT JOIN kina.Categorias AS c ON c.id_categoria = p.id_categoria
+        WHERE p.verificado = FALSE
+        ORDER BY p.id_producto
+        LIMIT %s;
+    """
+    try:
+        with _obtener_cursor() as cur:
+            cur.execute(sql, (limite,))
+            if cur.description is None:
+                return []
+            cols = [desc[0] for desc in cur.description]
+            return [dict(zip(cols, fila)) for fila in cur.fetchall()]
+    except Exception as e:
+        logger.error('[CATALOGO] --> Error al listar productos pendientes: %s', e)
+        raise
+
+
+#----| Marcar alias como verificado
+def marcar_alias_verificado(id_alias: int) -> bool:
+    """Marca un alias como verificado y registra la fecha de verificación.
+
+    Args:
+        id_alias: Identificador del alias.
+    Returns:
+        True si se modificó una fila; False en caso contrario.
+    """
+    sql = """
+        UPDATE kina.Alias_Productos
+        SET verificado = TRUE, fecha_verificacion = NOW()
+        WHERE id_alias = %s;
+    """
+    try:
+        with _obtener_cursor() as cur:
+            cur.execute(sql, (id_alias,))
+            return cur.rowcount > 0
+    except Exception as e:
+        logger.error('[CATALOGO] --> Error al verificar alias: %s', e)
+        raise
+
+
+#----| Marcar producto como verificado
+def marcar_producto_verificado(id_producto: int) -> bool:
+    """Marca un producto como verificado.
+
+    Args:
+        id_producto: Identificador del producto.
+    Returns:
+        True si se modificó una fila; False en caso contrario.
+    """
+    sql = """
+        UPDATE kina.Productos
+        SET verificado = TRUE
+        WHERE id_producto = %s;
+    """
+    try:
+        with _obtener_cursor() as cur:
+            cur.execute(sql, (id_producto,))
+            return cur.rowcount > 0
+    except Exception as e:
+        logger.error('[CATALOGO] --> Error al verificar producto: %s', e)
+        raise
