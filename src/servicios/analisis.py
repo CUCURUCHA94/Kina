@@ -121,7 +121,8 @@ def gasto_por_establecimiento(
         List[Dict]: Lista de diccionarios con establecimiento y total.
     """
     sql = """
-        SELECT e.nombre AS establecimiento, SUM(t.importe_total) AS total
+        SELECT COALESCE(e.nombre, 'sin establecimiento') AS establecimiento,
+               SUM(t.importe_total) AS total
         FROM kina.Transacciones t
         LEFT JOIN kina.Establecimientos e
             ON e.id_establecimiento = t.id_establecimiento

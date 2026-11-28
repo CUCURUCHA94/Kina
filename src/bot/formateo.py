@@ -250,9 +250,9 @@ def lista_pendientes_con_ids(
     if not lineas:
         return 'No hay nada pendiente de verificar.', []
     texto: str = (
-        ('Alias pendientes (alias del ticket → producto)'
+        ('Alias pendientes de verificar (alias del ticket → producto)'
          if all(fila.get('tipo') == 'alias' for fila in filas)
-         else 'Productos pendientes')
+         else 'Productos pendientes de verificar')
         + f'\nPágina {pagina + 1}\n' + '\n'.join(lineas)
     )
     return texto, ids

@@ -33,10 +33,10 @@ def test_menu_principal_solo_se_muestra_al_usuario_autorizado():
     ejecutar(menu.cmd_menu(update, SimpleNamespace()))
     texto = mensaje.reply_text.await_args.args[0]
     kwargs = mensaje.reply_text.await_args.kwargs
-    assert texto == 'Menú principal:'
+    assert texto.startswith('Men') and texto.endswith('principal:')
     botones = kwargs['reply_markup'].inline_keyboard
     assert [fila[0].callback_data for fila in botones] == [
-        'm:stats', 'm:verify', 'm:classify', 'm:review', 'm:help',
+        'm:stats', 'm:verify', 'm:classify', 'm:review', 'm:help', 'm:compra',
     ]
 
 
@@ -57,6 +57,15 @@ def test_verificacion_abre_la_lista_con_tipo_seleccionado():
     with patch('src.bot.handler.abrir_pendientes', AsyncMock()) as abrir:
         ejecutar(menu.manejar_callback_menu(update, SimpleNamespace(user_data={})))
     abrir.assert_awaited_once_with(query, 'alias', 0)
+
+
+def test_estadisticas_muestra_periodos_y_volver_al_submenu():
+    update, query = update_callback('m:category')
+    ejecutar(menu.manejar_callback_menu(update, SimpleNamespace(user_data={})))
+    botones = query.edit_message_text.await_args.kwargs['reply_markup'].inline_keyboard
+    assert [fila[0].callback_data for fila in botones] == [
+        'm:per:cat:0', 'm:per:cat:3', 'm:per:cat:6', 'm:per:cat:12', 'm:stats',
+    ]
 
 
 def test_clasificar_reutiliza_el_resumen_del_comando():

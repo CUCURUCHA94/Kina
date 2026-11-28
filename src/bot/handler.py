@@ -1278,7 +1278,7 @@ async def _mostrar_lista_sin_medida(
         query: Any, context: ContextTypes.DEFAULT_TYPE, pagina: int = 0) -> None:
     filas, pagina_actual, hay_siguiente = await _obtener_pagina_sin_medida(pagina)
     if not filas:
-        await _editar_mensaje_seguro(query, 'No hay líneas pendientes de medida.')
+        await _editar_mensaje_seguro(query, 'No hay líneas pendientes de medida.', InlineKeyboardMarkup([[InlineKeyboardButton('‹ Menú', callback_data='m:home')]]))
         return
     botones = [[InlineKeyboardButton(
         f"{fila.get('nombre_original_ticket') or 'Línea'} · "
@@ -1296,6 +1296,7 @@ async def _mostrar_lista_sin_medida(
         ))
     if nav:
         botones.append(nav)
+    botones.append([InlineKeyboardButton('‹ Menú', callback_data='m:home')])
     await _editar_mensaje_seguro(
         query, formatear_lista_lineas_sin_medida(filas, pagina_actual),
         InlineKeyboardMarkup(botones),
@@ -1337,6 +1338,7 @@ async def _mostrar_tarjeta_sin_medida(
         [InlineKeyboardButton(
             '‹ Volver', callback_data=f'sm:list:{pagina}',
         )],
+        [InlineKeyboardButton('‹ Menú', callback_data='m:home')],
     ])
     await _editar_mensaje_seguro(
         query, texto, InlineKeyboardMarkup(botones),
@@ -1751,7 +1753,12 @@ async def manejar_callback_pendientes(
             estado['stage'] = 'merge_category_select'
             await _editar_mensaje_seguro(query, 'Selecciona la categoría destino:', InlineKeyboardMarkup(botones))
             return
-        if dato.startswith('mergeprod:') and dato != 'mergeprod:yes':
+        if dato == 'mergeprod:other':
+            estado['stage'] = 'await_merge_product_name'
+            _renovar_estado(estado)
+            await _editar_mensaje_seguro(query, 'Escribe el nombre del producto destino:', InlineKeyboardMarkup([[InlineKeyboardButton('‹ Volver', callback_data='d:back')]]))
+            return
+        if dato.startswith('mergeprod:') and dato not in ('mergeprod:yes',):
             destino = int(dato.split(':')[1])
             conteos = await asyncio.to_thread(_conteos_producto, int(estado['id_item']))
             estado.update({'merge_destino': destino, 'stage': 'merge_product_confirm'})

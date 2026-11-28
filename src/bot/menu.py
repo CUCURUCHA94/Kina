@@ -1,10 +1,11 @@
-"""Menú inline y acciones que reutilizan los servicios del bot."""
+﻿"""Menú inline y acciones que reutilizan los servicios del bot."""
 ## -- ## -- ## -- ## --| IMPORT|-- ## -- ## -- ## -- ##
 #--| Librerias Python
 from typing import Any
 import asyncio
 import logging
 import time
+from datetime import date
 #--| Terceros
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Message, Update
 from telegram.ext import ContextTypes
@@ -21,15 +22,10 @@ TEXTO_AYUDA = (
     'Comandos disponibles\n\n'
     'Gastos\n'
     '/gasto [meses] - Gasto mensual (por defecto 6 meses)\n'
-    '/categorias [meses] - Gastos por categoría (por defecto, mes actual)\n'
-    '/establecimientos [meses] - Gastos por establecimiento (por defecto, mes actual)\n'
     '/precio <texto> - Consultar el precio de un producto\n\n'
     'Verificación\n'
     '/pendientes - Ver Alias o Productos pendientes\n'
-    '/verificado <alias|producto> <id> - Marcar un elemento verificado\n\n'
     'Tickets\n'
-    '/clasificar - Clasificar líneas pendientes\n'
-    '/revisar - Ver tickets por revisar\n'
     '/reintentar - Reintentar tickets pendientes\n\n'
     'Otros\n'
     '/start - Iniciar el bot\n'
@@ -49,6 +45,7 @@ def _teclado_principal() -> InlineKeyboardMarkup:
         [InlineKeyboardButton('🗃️ Clasificar', callback_data='m:classify')],
         [InlineKeyboardButton('📋 Revisar tickets', callback_data='m:review')],
         [InlineKeyboardButton('❓ Ayuda', callback_data='m:help')],
+        [InlineKeyboardButton('🛒 Registrar compra', callback_data='m:compra')],
     ])
 
 
@@ -62,6 +59,43 @@ def _teclado_volver_menu(
 #----| Editar mensaje inline
 async def _editar(query: Any, texto: str, teclado: InlineKeyboardMarkup) -> None:
     await query.edit_message_text(texto, reply_markup=teclado)
+
+
+async def _mostrar_periodos(query: Any, informe: str) -> None:
+    etiqueta = {'m:expense': 'Gasto mensual', 'm:category': 'Por categoría',
+                'm:store': 'Por establecimiento'}[informe]
+    prefijo = {'m:expense': 'gasto', 'm:category': 'cat', 'm:store': 'est'}[informe]
+    periodos = [(3, '3 meses'), (6, '6 meses'), (12, 'Año')]
+    if informe != 'm:expense':
+        periodos.insert(0, (0, 'Este mes'))
+    filas = [[InlineKeyboardButton(titulo, callback_data=f'm:per:{prefijo}:{meses}')]
+             for meses, titulo in periodos]
+    filas.append([InlineKeyboardButton('‹ Volver', callback_data='m:stats')])
+    await _editar(query, f'{etiqueta}: selecciona el periodo', InlineKeyboardMarkup(filas))
+
+
+async def _ejecutar_informe(query: Any, informe: str, meses: int) -> None:
+    from src.bot import handler
+    mensaje = query.message if isinstance(query.message, Message) else None
+    if informe == 'gasto':
+        filas = await handler._datos_gasto_mensual(meses)
+        texto = handler.texto_gasto_mensual(filas)
+        grafico = lambda: handler.graficos.grafico_gasto_mensual(filas)
+    elif informe == 'cat':
+        filas, desde, hasta = await handler._datos_gastos_categoria(None if meses == 0 else meses)
+        texto = handler.texto_gasto_por_categoria(filas, desde, hasta)
+        grafico = lambda: handler.graficos.grafico_gasto_por_categoria(filas, desde, hasta)
+    else:
+        filas, desde, hasta = await handler._datos_gastos_establecimiento(None if meses == 0 else meses)
+        texto = handler.texto_gasto_por_establecimiento(filas, desde, hasta)
+        grafico = lambda: handler.graficos.grafico_gasto_por_establecimiento(filas, desde, hasta)
+    await _editar(query, texto, _teclado_volver_menu([]))
+    try:
+        imagen = await asyncio.to_thread(grafico)
+        if imagen and mensaje is not None:
+            await mensaje.reply_photo(photo=imagen)
+    except Exception:
+        logger.exception('No se pudo generar el gráfico del informe')
 
 
 ## -- ## -- ## -- ## --| FUNCIONES |-- ## -- ## -- ## -- ##
@@ -106,9 +140,10 @@ async def manejar_callback_menu(
         return
     await query.answer()
     dato = query.data or ''
-    if context.user_data is not None and dato != 'm:price':
+    if context.user_data is not None and dato not in ('m:price', 'm:compra'):
         context.user_data.pop('menu_precio', None)
         context.user_data.pop('menu_productos', None)
+        context.user_data.pop('menu_compra', None)
     mensaje = query.message if isinstance(query.message, Message) else None
     try:
         if dato == 'm:home':
@@ -124,7 +159,7 @@ async def manejar_callback_menu(
             return
         if dato == 'm:verify':
             await _editar(query, '¿Qué pendientes quieres revisar?', _teclado_volver_menu([
-                [InlineKeyboardButton('Productos', callback_data='m:products')],
+                [InlineKeyboardButton('✏️ Editar productos', callback_data='m:products')],
                 [InlineKeyboardButton('Pendientes de productos', callback_data='m:verify:producto')],
                 [InlineKeyboardButton('Alias', callback_data='m:verify:alias')],
                 [InlineKeyboardButton('Sin medida', callback_data='m:sin_medida')],
@@ -137,7 +172,7 @@ async def manejar_callback_menu(
                     'chat_id': query.message.chat_id,
                     'message_id': query.message.message_id,
                 }
-            await _editar(query, 'Escribe parte del nombre del producto:',
+            await _editar(query, 'Escribe parte del nombre del producto a editar:',
                           _teclado_volver_menu([]))
             return
         if dato.startswith('m:product:'):
@@ -189,47 +224,20 @@ async def manejar_callback_menu(
             await _editar(query, TEXTO_AYUDA, _teclado_volver_menu([]))
             return
         if dato in ('m:expense', 'm:category', 'm:store'):
-            from src.bot import handler
-
-            if dato == 'm:expense':
-                filas = await handler._datos_gasto_mensual(6)
-                texto = handler.texto_gasto_mensual(filas)
-                await _editar(query, texto, _teclado_volver_menu([]))
-                try:
-                    imagen = await asyncio.to_thread(
-                        handler.graficos.grafico_gasto_mensual, filas,
-                    )
-                    if imagen and mensaje is not None:
-                        await mensaje.reply_photo(photo=imagen)
-                except Exception:
-                    logger.exception('No se pudo generar el gráfico mensual')
-                return
-            if dato == 'm:category':
-                filas, desde, hasta = await handler._datos_gastos_categoria()
-                texto = handler.texto_gasto_por_categoria(filas, desde, hasta)
-                await _editar(query, texto, _teclado_volver_menu([]))
-                try:
-                    imagen = await asyncio.to_thread(
-                        handler.graficos.grafico_gasto_por_categoria,
-                        filas, desde, hasta,
-                    )
-                    if imagen and mensaje is not None:
-                        await mensaje.reply_photo(photo=imagen)
-                except Exception:
-                    logger.exception('No se pudo generar el gráfico por categoría')
-                return
-            filas, desde, hasta = await handler._datos_gastos_establecimiento()
-            texto = handler.texto_gasto_por_establecimiento(filas, desde, hasta)
-            await _editar(query, texto, _teclado_volver_menu([]))
-            try:
-                imagen = await asyncio.to_thread(
-                    handler.graficos.grafico_gasto_por_establecimiento,
-                    filas, desde, hasta,
-                )
-                if imagen and mensaje is not None:
-                    await mensaje.reply_photo(photo=imagen)
-            except Exception:
-                logger.exception('No se pudo generar el gráfico por establecimiento')
+            await _mostrar_periodos(query, dato)
+            return
+        if dato.startswith('m:per:'):
+            _, _, informe, periodo = dato.split(':')
+            await _ejecutar_informe(query, informe, int(periodo))
+            return
+        if dato == 'm:compra':
+            if context.user_data is not None and query.message is not None:
+                context.user_data['menu_compra'] = {
+                    'expira_en': time.time() + CADUCIDAD_MENU_SEGUNDOS,
+                    'chat_id': query.message.chat_id,
+                    'message_id': query.message.message_id,
+                }
+            await _editar(query, 'Escribe los detalles de la compra:', _teclado_volver_menu([]))
             return
         await _editar(query, 'Opción no disponible.', _teclado_principal())
     except Exception:
@@ -248,7 +256,8 @@ async def manejar_texto_menu(
         return
     user_data = context.user_data or {}
     clave_estado = (
-        'menu_precio' if user_data.get('menu_precio')
+        'menu_compra' if user_data.get('menu_compra')
+        else 'menu_precio' if user_data.get('menu_precio')
         else 'menu_productos' if user_data.get('menu_productos') else None
     )
     estado = user_data.get(clave_estado) if clave_estado else None
@@ -260,10 +269,27 @@ async def manejar_texto_menu(
         return
     texto = (update.message.text or '').strip()
     if not texto:
-        await update.message.reply_text('Escribe un nombre de producto.')
+        await update.message.reply_text('Escribe un texto para continuar.')
         return
     try:
-        if clave_estado == 'menu_productos':
+        if clave_estado == 'menu_compra':
+            from src.bot import handler
+            from src.servicios.compra_manual import interpretar_compra, resolver_borrador
+
+            borrador = await asyncio.to_thread(interpretar_compra, texto, date.today())
+            resuelto = await asyncio.to_thread(resolver_borrador, borrador)
+            estado_compra = {
+                'borrador': resuelto or borrador,
+                'token': str(time.time_ns()),
+                'chat_id': estado['chat_id'],
+                'message_id': estado['message_id'],
+                'expira_en': time.time() + handler.CADUCIDAD_ESTADO_SEGUNDOS,
+                'stage': 'preview',
+            }
+            user_data['compra_manual'] = estado_compra
+            user_data.pop('menu_compra', None)
+            await handler._mostrar_borrador_compra(context, estado_compra)
+        elif clave_estado == 'menu_productos':
             from src.bot.handler import listar_productos_similares
 
             productos = await asyncio.to_thread(

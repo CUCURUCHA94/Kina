@@ -4,6 +4,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from src.bot import handler
+from src.bot.formateo import lista_pendientes_con_ids
 
 
 def ejecutar(coro):
@@ -51,6 +52,34 @@ def test_callback_renombrar_producto_abre_entrada_de_texto():
     assert estado['stage'] == 'await_rename_product'
     query.edit_message_text.assert_awaited_once()
     assert 'nuevo nombre' in query.edit_message_text.await_args.args[0].lower()
+
+
+def test_callback_fusion_producto_escribir_otro_activa_entrada_texto():
+    estado = {
+        'stage': 'merge_product_select', 'tipo': 'producto', 'id_item': 42,
+        'pagina': 0, 'chat_id': 1, 'message_id': 2,
+        'expira_en': time.time() + 300,
+    }
+    context = SimpleNamespace(user_data={'pendientes_revision': estado})
+    update, query = update_callback(
+        'mergeprod:other', handler.settings.TELEGRAM_USER_ID,
+    )
+    ejecutar(handler.manejar_callback_pendientes(update, context))
+    assert estado['stage'] == 'await_merge_product_name'
+    assert 'nombre del producto destino' in query.edit_message_text.await_args.args[0]
+
+
+def test_titulo_de_lista_indica_si_son_alias_o_productos():
+    texto_alias, _ = lista_pendientes_con_ids([{
+        'tipo': 'alias', 'id_alias': 1, 'alias': 'leche',
+        'nombre_estandar': 'leche', 'unidad_base': 'l',
+    }])
+    texto_producto, _ = lista_pendientes_con_ids([{
+        'tipo': 'producto', 'id_producto': 2,
+        'nombre_estandar': 'pan', 'unidad_base': 'ud',
+    }])
+    assert texto_alias.startswith('Alias pendientes de verificar')
+    assert texto_producto.startswith('Productos pendientes de verificar')
 
 
 def test_texto_crea_categoria_y_la_asigna_al_producto():
