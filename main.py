@@ -6,6 +6,7 @@ import logging
 #--| Terceros
 from telegram.ext import (
     Application,
+    CallbackQueryHandler,
     CommandHandler,
     MessageHandler,
     filters,
@@ -22,7 +23,9 @@ from src.bot.handler import (
     cmd_revisar,
     cmd_start,
     cmd_verificado,
+    manejar_callback_pendientes,
     manejar_foto,
+    manejar_texto_producto,
 )
 from src.utils.logger import logger_personalizado
 
@@ -49,6 +52,15 @@ def main() -> None:
     )
     aplicacion.add_handler(
         MessageHandler(filters.PHOTO & ~filters.COMMAND, manejar_foto),
+    )
+    aplicacion.add_handler(
+        CallbackQueryHandler(manejar_callback_pendientes),
+    )
+    aplicacion.add_handler(
+        MessageHandler(
+            filters.TEXT & ~filters.COMMAND,
+            manejar_texto_producto,
+        ),
     )
     logger.info('[BOT] Iniciando polling de Telegram')
     aplicacion.run_polling()
