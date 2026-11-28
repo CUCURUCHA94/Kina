@@ -4,7 +4,6 @@
 #--| Librerias Python
 import asyncio
 import base64
-import importlib
 import logging
 from datetime import date, timedelta
 from typing import Any
@@ -35,6 +34,7 @@ from src.servicios.revision import (
 )
 from src.servicios.tickets import procesar_ticket
 from src.utils.logger import logger_personalizado
+from src.bot import graficos
 
 #----| Logger personalizado
 # pylint: disable=unused-argument
@@ -238,7 +238,6 @@ async def cmd_gasto(
         await update.message.reply_text('No se pudo consultar el gasto mensual.')
         return
     try:
-        graficos = importlib.import_module('src.bot.graficos')
         imagen: Any = await asyncio.to_thread(
             graficos.grafico_gasto_mensual, filas,
         )
@@ -284,7 +283,6 @@ async def cmd_categorias(
         )
         return
     try:
-        graficos = importlib.import_module('src.bot.graficos')
         imagen: Any = await asyncio.to_thread(
                 graficos.grafico_gasto_por_categoria,
                 filas,
@@ -333,7 +331,6 @@ async def cmd_establecimientos(
         )
         return
     try:
-        graficos = importlib.import_module('src.bot.graficos')
         imagen: Any = await asyncio.to_thread(
             graficos.grafico_gasto_por_establecimiento,
             filas,
