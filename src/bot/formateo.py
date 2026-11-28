@@ -2,7 +2,7 @@
 
 ## -- ## -- ## -- ## --| IMPORT|-- ## -- ## -- ## -- ##
 #--| Librerias Python
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Tuple
 #--| Mis imports
 
 ## -- ## -- ## -- ## --| FUNCIONES|-- ## -- ## -- ## -- ##
@@ -184,39 +184,41 @@ def texto_gasto_por_establecimiento(
 
 
 #----| Listar pendientes de verificación
-def lista_pendientes_verificacion(filas: List[Dict[str, Any]]) -> str:
-    """Formatea alias y productos pendientes de verificación.
+def lista_pendientes_con_ids(
+        filas: List[Dict[str, Any]],
+        pagina: int = 0) -> Tuple[str, List[int]]:
+    """Formatea una página de pendientes y devuelve sus identificadores.
 
     Args:
-        filas: Elementos pendientes con tipo, identificador y datos asociados.
+        filas: Elementos de la página con tipo, identificador y datos.
+        pagina: Índice de página empezando en cero.
     Returns:
-        Lista numerada o mensaje si no hay elementos pendientes.
+        Texto compacto y los identificadores en el orden mostrado.
     """
     if not filas:
-        return 'No hay nada pendiente de verificar.'
+        return 'No hay nada pendiente de verificar.', []
+
     lineas: List[str] = []
+    ids: List[int] = []
     for indice, fila in enumerate(filas, start=1):
         if fila.get('tipo') == 'alias':
-            establecimiento: str = (
-                str(fila.get('nombre_establecimiento'))
-                if fila.get('nombre_establecimiento') is not None
-                else 'cualquiera'
-            )
             lineas.append(
-                f'{indice}. Alias #{fila.get("id_alias")}: '
-                f'"{fila.get("alias")}" -> {fila.get("nombre_estandar")}; '
-                f'establecimiento: {establecimiento}; '
-                f'confianza: {fila.get("confianza")}'
+                f'{indice} · {fila.get("alias")} → '
+                f'{fila.get("nombre_estandar")}'
             )
+            ids.append(int(fila['id_alias']))
         elif fila.get('tipo') == 'producto':
-            categoria: str = (
-                str(fila.get('nombre_categoria'))
-                if fila.get('nombre_categoria') is not None
-                else 'sin categoría'
-            )
-            lineas.append(
-                f'{indice}. Producto #{fila.get("id_producto")}: '
-                f'{fila.get("nombre_estandar")} '
-                f'({fila.get("unidad_base")}); categoría: {categoria}'
-            )
-    return '\n'.join(lineas) if lineas else 'No hay nada pendiente de verificar.'
+            lineas.append(f'{indice} · {fila.get("nombre_estandar")}')
+            ids.append(int(fila['id_producto']))
+
+    if not lineas:
+        return 'No hay nada pendiente de verificar.', []
+    texto: str = f'Página {pagina + 1}\n' + '\n'.join(lineas)
+    return texto, ids
+
+
+def lista_pendientes_verificacion(
+        filas: List[Dict[str, Any]],
+        pagina: int = 0) -> str:
+    """Formatea una página compacta de pendientes de verificación."""
+    return lista_pendientes_con_ids(filas, pagina)[0]
