@@ -1,7 +1,7 @@
 """Servicio de procesamiento de tickets de compra"""
 ## -- ## -- ## -- ## --| IMPORT|-- ## -- ## -- ## -- ##
 #--| Librerias Python
-from datetime import datetime
+from datetime import date, datetime, time
 import hashlib
 import logging
 from typing import Any, Dict, List, Optional, Tuple
@@ -27,11 +27,14 @@ TOLERANCIA_CUADRE: float = 0.05
 
 ## -- ## -- ## -- ## --| FUNCIONES |-- ## -- ## -- ## -- ##
 #----| Procesar ticket
-def procesar_ticket(imagen_base64: str) -> Dict[str, Any]:
+def procesar_ticket(
+        imagen_base64: str,
+        fecha_forzada: date | None = None) -> Dict[str, Any]:
     """Procesa la imagen de un ticket: extrae datos, persiste y clasifica líneas.
 
     Args:
         imagen_base64: Imagen del ticket codificada en base64 (JPEG o PNG).
+        fecha_forzada: Fecha que prevalece sobre la fecha extraída del ticket.
 
     Returns:
         Dict con claves: id_transaccion, establecimiento, importe_total,
@@ -74,16 +77,30 @@ def procesar_ticket(imagen_base64: str) -> Dict[str, Any]:
     #Paso 4: insertar transaccion y lineas en una sola conexion
     importe_total: float = float(datos_ticket.get('importe_total') or 0.0)
     lineas_ticket: List[Dict[str, Any]] = datos_ticket.get('lineas') or []
-    fecha_raw: Optional[str] = datos_ticket.get('fecha_hora')
+    fecha_raw: Optional[str] = datos_ticket.get('fecha')
+    hora_raw: Optional[str] = datos_ticket.get('hora')
     fecha_hora: Optional[datetime] = None
-    if fecha_raw:
+    fecha_ticket: date | None = fecha_forzada
+    if fecha_ticket is None and fecha_raw:
         try:
-            fecha_hora = datetime.fromisoformat(fecha_raw)
-        except ValueError:
+            fecha_ticket = datetime.strptime(fecha_raw, '%Y-%m-%d').date()
+        except (TypeError, ValueError):
             logger.warning(
-                '[TICKETS] --> fecha_hora invalida (%s), usando NOW()',
+                '[TICKETS] --> fecha invalida (%s), usando NOW()',
                 fecha_raw,
             )
+
+    if fecha_ticket is not None:
+        hora_ticket: time = time(12, 0, 0)
+        if hora_raw:
+            try:
+                hora_ticket = datetime.strptime(hora_raw, '%H:%M:%S').time()
+            except (TypeError, ValueError):
+                logger.warning(
+                    '[TICKETS] --> hora invalida (%s), usando 12:00:00',
+                    hora_raw,
+                )
+        fecha_hora = datetime.combine(fecha_ticket, hora_ticket)
 
     if existe_transaccion(
             id_establecimiento,  # type: ignore[arg-type]
