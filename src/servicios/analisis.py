@@ -59,23 +59,31 @@ def gasto_por_categoria(
     sql = """
         SELECT categoria, SUM(total) AS total
         FROM (
-            SELECT c.nombre AS categoria, SUM(lt.importe_linea) AS total
+            SELECT COALESCE(c.nombre,
+                CASE WHEN lt.id_producto IS NULL THEN 'sin clasificar'
+                     ELSE 'sin categoría' END) AS categoria,
+                   SUM(lt.importe_linea) AS total
             FROM kina.Lineas_Ticket lt
             JOIN kina.Transacciones t
                 ON t.id_transaccion = lt.id_transaccion
-            JOIN kina.Productos p ON p.id_producto = lt.id_producto
-            JOIN kina.Categorias c ON c.id_categoria = p.id_categoria
-            WHERE t.tiene_ticket = TRUE
-                AND t.fecha_hora >= %s
+            LEFT JOIN kina.Productos p ON p.id_producto = lt.id_producto
+            LEFT JOIN kina.Categorias c ON c.id_categoria = p.id_categoria
+            WHERE t.fecha_hora >= %s
                 AND t.fecha_hora < %s
-            GROUP BY c.nombre
+            GROUP BY COALESCE(c.nombre,
+                CASE WHEN lt.id_producto IS NULL THEN 'sin clasificar'
+                     ELSE 'sin categoría' END)
 
             UNION ALL
 
-            SELECT c.nombre AS categoria, SUM(t.importe_total) AS total
+            SELECT COALESCE(c.nombre, 'sin categoría') AS categoria,
+                   SUM(t.importe_total) AS total
             FROM kina.Transacciones t
-            JOIN kina.Categorias c ON c.id_categoria = t.id_categoria
-            WHERE t.tiene_ticket = FALSE
+            LEFT JOIN kina.Categorias c ON c.id_categoria = t.id_categoria
+            WHERE NOT EXISTS (
+                SELECT 1 FROM kina.Lineas_Ticket lt
+                WHERE lt.id_transaccion = t.id_transaccion
+            )
                 AND t.fecha_hora >= %s
                 AND t.fecha_hora < %s
             GROUP BY c.nombre
@@ -115,11 +123,11 @@ def gasto_por_establecimiento(
     sql = """
         SELECT e.nombre AS establecimiento, SUM(t.importe_total) AS total
         FROM kina.Transacciones t
-        JOIN kina.Establecimientos e
+        LEFT JOIN kina.Establecimientos e
             ON e.id_establecimiento = t.id_establecimiento
         WHERE t.fecha_hora >= %s
             AND t.fecha_hora < %s
-        GROUP BY e.nombre
+        GROUP BY COALESCE(e.nombre, 'sin establecimiento')
         ORDER BY total DESC;
     """
     try:

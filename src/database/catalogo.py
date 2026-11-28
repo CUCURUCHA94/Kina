@@ -353,6 +353,66 @@ def listar_productos_similares(
         raise
 
 
+def fusionar_productos(id_origen: int, id_destino: int) -> Dict[str, int]:
+    """Mueve líneas y alias al producto destino y elimina el origen."""
+    if id_origen == id_destino:
+        raise ValueError('El producto origen y destino deben ser distintos')
+    try:
+        with gestionar_conexion() as conexion:
+            with conexion.cursor() as cur:
+                cur.execute(
+                    'SELECT id_producto FROM kina.Productos WHERE id_producto IN (%s, %s);',
+                    (id_origen, id_destino),
+                )
+                if len(cur.fetchall()) != 2:
+                    raise ValueError('No existe alguno de los productos')
+                cur.execute(
+                    'UPDATE kina.Lineas_Ticket SET id_producto = %s WHERE id_producto = %s;',
+                    (id_destino, id_origen),
+                )
+                lineas = cur.rowcount
+                cur.execute('''
+                    DELETE FROM kina.Alias_Productos origen
+                    WHERE origen.id_producto = %s AND EXISTS (
+                        SELECT 1 FROM kina.Alias_Productos destino
+                        WHERE destino.id_producto = %s
+                          AND destino.id_establecimiento IS NOT DISTINCT FROM origen.id_establecimiento
+                          AND destino.alias = origen.alias
+                    );
+                ''', (id_origen, id_destino))
+                cur.execute(
+                    'UPDATE kina.Alias_Productos SET id_producto = %s WHERE id_producto = %s;',
+                    (id_destino, id_origen),
+                )
+                alias = cur.rowcount
+                cur.execute('DELETE FROM kina.Productos WHERE id_producto = %s;', (id_origen,))
+                return {'lineas': lineas, 'alias': alias}
+    except Exception as e:
+        logger.error('[CATALOGO] --> Error al fusionar productos: %s', e)
+        raise
+
+
+def fusionar_categorias(id_origen: int, id_destino: int) -> None:
+    """Mueve productos y transacciones a la categoría destino y elimina origen."""
+    if id_origen == id_destino:
+        raise ValueError('La categoría origen y destino deben ser distintas')
+    try:
+        with gestionar_conexion() as conexion:
+            with conexion.cursor() as cur:
+                cur.execute(
+                    'SELECT id_categoria FROM kina.Categorias WHERE id_categoria IN (%s, %s);',
+                    (id_origen, id_destino),
+                )
+                if len(cur.fetchall()) != 2:
+                    raise ValueError('No existe alguna de las categorías')
+                cur.execute('UPDATE kina.Productos SET id_categoria = %s WHERE id_categoria = %s;', (id_destino, id_origen))
+                cur.execute('UPDATE kina.Transacciones SET id_categoria = %s WHERE id_categoria = %s;', (id_destino, id_origen))
+                cur.execute('DELETE FROM kina.Categorias WHERE id_categoria = %s;', (id_origen,))
+    except Exception as e:
+        logger.error('[CATALOGO] --> Error al fusionar categorías: %s', e)
+        raise
+
+
 #----| Listar categorías
 def listar_categorias() -> List[Dict[str, Any]]:
     """Devuelve todas las categorías con id y nombre.

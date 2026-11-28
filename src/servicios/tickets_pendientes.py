@@ -70,9 +70,12 @@ def reintentar_pendientes(descargar: Descargar) -> List[Dict[str, Any]]:
         try:
             resultado = procesar_pendiente(id_pendiente, descargar)
         except Exception as error:
+            actualizado = obtener_pendiente(id_pendiente)
             resultados.append({
                 'id_pendiente': id_pendiente,
                 'error': str(error),
+                'intentos': int(actualizado.get('intentos', pendiente.get('intentos', 0)))
+                    if actualizado else int(pendiente.get('intentos', 0)),
             })
         else:
             resultados.append({

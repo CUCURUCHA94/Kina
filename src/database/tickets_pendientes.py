@@ -84,7 +84,7 @@ def marcar_error(id_pendiente: int, error: str) -> None:
     )
 
 
-def listar_reintentables(max_intentos: int = 3) -> List[Dict[str, Any]]:
+def listar_reintentables(max_intentos: int = 12) -> List[Dict[str, Any]]:
     """Lista tickets pendientes o fallidos que aún pueden reintentarse."""
     sql = """
         SELECT *

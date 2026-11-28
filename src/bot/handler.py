@@ -31,6 +31,8 @@ from src.bot.menu import TEXTO_AYUDA
 from src.database.conexdb import gestionar_conexion
 from src.database.transacciones import listar_transacciones_revisar
 from src.database.catalogo import (
+    fusionar_categorias,
+    fusionar_productos,
     guardar_formato_alias,
     listar_alias_pendientes,
     listar_productos_pendientes,
@@ -92,6 +94,8 @@ from src.bot import graficos
 # pylint: disable=unused-argument
 logger: logging.Logger = logger_personalizado('bot-handler', 'handler.log')
 CADUCIDAD_ESTADO_SEGUNDOS = 1800
+_lock_clasificar = asyncio.Lock()
+_tickets_aviso_agotado: set[int] = set()
 
 
 ## -- ## -- ## -- ## --| FUNCIONES AUXILIARES|-- ## -- ## -- ## -- ##
@@ -916,9 +920,9 @@ async def _datos_gasto_mensual(meses: int) -> list[dict[str, Any]]:
     return await asyncio.to_thread(gasto_por_mes, meses)
 
 
-async def _datos_gastos_categoria() -> tuple[list[dict[str, Any]], str, str]:
+async def _datos_gastos_categoria(meses: Optional[int] = None) -> tuple[list[dict[str, Any]], str, str]:
     hoy = date.today()
-    desde = hoy.replace(day=1)
+    desde = hoy.replace(day=1) if meses is None else _fecha_hace_meses(hoy, meses)
     hasta_consulta = hoy + timedelta(days=1)
     filas = await asyncio.to_thread(
         gasto_por_categoria, desde.isoformat(), hasta_consulta.isoformat(),
@@ -927,9 +931,9 @@ async def _datos_gastos_categoria() -> tuple[list[dict[str, Any]], str, str]:
 
 
 async def _datos_gastos_establecimiento(
-        ) -> tuple[list[dict[str, Any]], str, str]:
+        meses: Optional[int] = None) -> tuple[list[dict[str, Any]], str, str]:
     hoy = date.today()
-    desde = hoy.replace(day=1)
+    desde = hoy.replace(day=1) if meses is None else _fecha_hace_meses(hoy, meses)
     hasta_consulta = hoy + timedelta(days=1)
     filas = await asyncio.to_thread(
         gasto_por_establecimiento,
@@ -938,14 +942,47 @@ async def _datos_gastos_establecimiento(
     return filas, desde.isoformat(), hoy.isoformat()
 
 
+def _fecha_hace_meses(hoy: date, meses: int) -> date:
+    """Resta meses de calendario y limita el día al último del mes destino."""
+    indice = hoy.year * 12 + hoy.month - 1 - meses
+    anio, mes0 = divmod(indice, 12)
+    mes = mes0 + 1
+    ultimo = (date(anio + (mes == 12), 1 if mes == 12 else mes + 1, 1) - timedelta(days=1)).day
+    return date(anio, mes, min(hoy.day, ultimo))
+
+
 async def _clasificar_y_resumir() -> str:
     resultado = await asyncio.to_thread(clasificar_pendientes)
     return resumen_clasificacion(resultado)
 
 
+async def _clasificar_tras_ticket(bot: Any, chat_id: int) -> None:
+    """Clasifica pendientes tras guardar un ticket sin bloquear otros intentos."""
+    if _lock_clasificar.locked():
+        return
+    try:
+        async with _lock_clasificar:
+            resultado = await asyncio.to_thread(clasificar_pendientes)
+        if resultado.get('grupos_procesados', 0) > 0 or resultado.get('lineas_asignadas', 0) > 0:
+            await bot.send_message(chat_id=chat_id, text=resumen_clasificacion(resultado))
+    except Exception:
+        logger.exception('[BOT] Error al clasificar después de procesar ticket')
+
+
 async def _texto_tickets_revisar() -> str:
     filas = await asyncio.to_thread(listar_transacciones_revisar)
     return lista_tickets_revisar(filas)
+
+
+def _conteos_producto(id_producto: int) -> dict[str, int]:
+    """Cuenta líneas y alias del producto antes de una fusión."""
+    with gestionar_conexion() as conexion:
+        with conexion.cursor() as cursor:
+            cursor.execute('SELECT COUNT(*) FROM kina.lineas_ticket WHERE id_producto = %s;', (id_producto,))
+            lineas = int(cursor.fetchone()[0])
+            cursor.execute('SELECT COUNT(*) FROM kina.alias_productos WHERE id_producto = %s;', (id_producto,))
+            alias = int(cursor.fetchone()[0])
+            return {'lineas': lineas, 'alias': alias}
 
 
 #----| Procesar foto de ticket
@@ -1012,6 +1049,7 @@ async def manejar_foto(
         return
     await mensaje.reply_text(resumen_ticket(resultado))
     if resultado.get('duplicado') is not True:
+        await _clasificar_tras_ticket(context.bot, mensaje.chat_id)
         try:
             await _preguntar_medidas(
                 context.bot,
@@ -1051,13 +1089,18 @@ async def reintentar_pendientes_job(
                 continue
             chat_id = int(pendiente['chat_id'])
             if 'error' in item:
-                await context.bot.send_message(
-                    chat_id=chat_id,
-                    text=(
-                        'No se pudo procesar el ticket pendiente. '
-                        'Se volverá a intentar automáticamente.'
-                    ),
-                )
+                intentos = int(item.get('intentos', 0))
+                if intentos >= 12:
+                    if int(item['id_pendiente']) not in _tickets_aviso_agotado:
+                        await context.bot.send_message(chat_id=chat_id, text=(
+                            f"El ticket pendiente #{item['id_pendiente']} no se pudo procesar tras 12 intentos. "
+                            'Ya no se reintentará: reenvía la foto si quieres probar de nuevo.'
+                        ))
+                        _tickets_aviso_agotado.add(int(item['id_pendiente']))
+                elif intentos == 1:
+                    await context.bot.send_message(chat_id=chat_id, text=(
+                        'No se pudo procesar el ticket pendiente. Se volverá a intentar'
+                    ))
                 continue
             resultado = item['resultado']
             if resultado.get('duplicado') is True:
@@ -1071,6 +1114,7 @@ async def reintentar_pendientes_job(
                 text=resumen_ticket(resultado),
             )
             if resultado.get('duplicado') is not True:
+                await _clasificar_tras_ticket(context.bot, chat_id)
                 await _preguntar_medidas(
                     context.bot,
                     chat_id,
@@ -1196,6 +1240,7 @@ def _teclado_pendientes(
         )
     if fila_paginacion:
         botones.append(fila_paginacion)
+    botones.append([InlineKeyboardButton('‹ Menú', callback_data='m:home')])
     return InlineKeyboardMarkup(botones)
 
 
@@ -1206,7 +1251,7 @@ async def _mostrar_lista_pendientes(
         pagina, tipo,
     )
     if not filas:
-        await _editar_mensaje_seguro(query, 'No hay pendientes 🎉')
+        await _editar_mensaje_seguro(query, 'No hay pendientes 🎉', InlineKeyboardMarkup([[InlineKeyboardButton('‹ Menú', callback_data='m:home')]]))
         return
     texto = lista_pendientes_con_ids(filas, pagina_actual)[0]
     await _editar_mensaje_seguro(
@@ -1305,7 +1350,7 @@ async def abrir_pendientes(destino: Any, tipo: str, pagina: int = 0) -> None:
     )
     texto = lista_pendientes_con_ids(filas, pagina_actual)[0]
     teclado = (_teclado_pendientes(filas, pagina_actual, hay_siguiente, tipo)
-               if filas else None)
+               if filas else InlineKeyboardMarkup([[InlineKeyboardButton('‹ Menú', callback_data='m:home')]]))
     if hasattr(destino, 'edit_message_text'):
         await _editar_mensaje_seguro(destino, texto, teclado)
     else:
@@ -1382,6 +1427,9 @@ def _teclado_detalle(
         filas.append([InlineKeyboardButton(
             '📏 Formato', callback_data=f'fmt:open:{id_item}',
         )])
+    if tipo == 'producto':
+        filas.append([InlineKeyboardButton('🔀 Fusionar en otro…', callback_data='d:merge')])
+    filas.append([InlineKeyboardButton('‹ Menú', callback_data='m:home')])
     return InlineKeyboardMarkup(filas)
 
 
@@ -1664,6 +1712,7 @@ async def manejar_callback_pendientes(
             botones.extend([
                 [InlineKeyboardButton('➕ Nueva categoría', callback_data='cat:new')],
                 [InlineKeyboardButton('✏️ Renombrar categoría', callback_data='cat:rename')],
+                [InlineKeyboardButton('🔀 Fusionar categoría…', callback_data='cat:merge')],
                 [InlineKeyboardButton('‹ Volver', callback_data='d:back')],
             ])
             estado['stage'] = 'category_edit'
@@ -1673,6 +1722,64 @@ async def manejar_callback_pendientes(
                 'Selecciona la categoría:',
                 InlineKeyboardMarkup(botones),
             )
+            return
+        if dato == 'd:merge':
+            detalle = await asyncio.to_thread(obtener_detalle_pendiente, 'producto', int(estado['id_item']))
+            similares = await asyncio.to_thread(listar_productos_similares, str(detalle['nombre_estandar']), 8)
+            botones = [[InlineKeyboardButton(str(p['nombre_estandar']), callback_data=f"mergeprod:{p['id_producto']}")]
+                       for p in similares if int(p['id_producto']) != int(estado['id_item'])]
+            botones.extend([[InlineKeyboardButton('Escribir otro', callback_data='mergeprod:other')],
+                            [InlineKeyboardButton('‹ Volver', callback_data='d:back')]])
+            estado['stage'] = 'merge_product_select'
+            await _editar_mensaje_seguro(query, 'Selecciona el producto destino:', InlineKeyboardMarkup(botones))
+            return
+        if dato == 'cat:merge':
+            categorias = await asyncio.to_thread(listar_categorias)
+            botones = [[InlineKeyboardButton(str(c['nombre']), callback_data=f"catorigin:{c['id_categoria']}")]
+                       for c in categorias]
+            botones.append([InlineKeyboardButton('‹ Volver', callback_data='d:back')])
+            estado['stage'] = 'merge_category_origin'
+            await _editar_mensaje_seguro(query, 'Selecciona la categoría que quieres fusionar:', InlineKeyboardMarkup(botones))
+            return
+        if dato.startswith('catorigin:'):
+            origen_id = int(dato.split(':')[1])
+            categorias = await asyncio.to_thread(listar_categorias)
+            botones = [[InlineKeyboardButton(str(c['nombre']), callback_data=f"catmerge:{origen_id}:{c['id_categoria']}")]
+                       for c in categorias if int(c['id_categoria']) != origen_id]
+            botones.append([InlineKeyboardButton('‹ Volver', callback_data='cat:merge')])
+            estado['merge_origen'] = origen_id
+            estado['stage'] = 'merge_category_select'
+            await _editar_mensaje_seguro(query, 'Selecciona la categoría destino:', InlineKeyboardMarkup(botones))
+            return
+        if dato.startswith('mergeprod:') and dato != 'mergeprod:yes':
+            destino = int(dato.split(':')[1])
+            conteos = await asyncio.to_thread(_conteos_producto, int(estado['id_item']))
+            estado.update({'merge_destino': destino, 'stage': 'merge_product_confirm'})
+            origen = await asyncio.to_thread(obtener_detalle_pendiente, 'producto', int(estado['id_item']))
+            destino_detalle = await asyncio.to_thread(obtener_detalle_pendiente, 'producto', destino)
+            await _editar_mensaje_seguro(query,
+                f"{origen['nombre_estandar']} pasará a ser {destino_detalle['nombre_estandar']} (se moverán {conteos['lineas']} líneas y {conteos['alias']} alias)",
+                InlineKeyboardMarkup([[InlineKeyboardButton('✅ Sí, fusionar', callback_data='mergeprod:yes')], [InlineKeyboardButton('‹ Cancelar', callback_data='d:back')]]))
+            return
+        if dato == 'mergeprod:yes' and estado.get('stage') == 'merge_product_confirm':
+            await asyncio.to_thread(fusionar_productos, int(estado['id_item']), int(estado['merge_destino']))
+            user_data.pop('pendientes_revision', None)
+            await _mostrar_lista_pendientes(query, int(estado['pagina']), 'producto')
+            return
+        if dato.startswith('catmerge:') and dato != 'catmerge:yes':
+            _, origen_id_txt, destino_txt = dato.split(':')
+            origen_id, destino = int(origen_id_txt), int(destino_txt)
+            categorias = await asyncio.to_thread(listar_categorias)
+            origen = next(c for c in categorias if int(c['id_categoria']) == origen_id)
+            destino_cat = next(c for c in categorias if int(c['id_categoria']) == destino)
+            estado.update({'merge_origen': origen_id, 'merge_destino': destino, 'stage': 'merge_category_confirm'})
+            await _editar_mensaje_seguro(query, f"{origen['nombre']} pasará a ser {destino_cat['nombre']}.",
+                InlineKeyboardMarkup([[InlineKeyboardButton('✅ Sí, fusionar', callback_data='catmerge:yes')], [InlineKeyboardButton('‹ Cancelar', callback_data='d:back')]]))
+            return
+        if dato == 'catmerge:yes' and estado.get('stage') == 'merge_category_confirm':
+            await asyncio.to_thread(fusionar_categorias, int(estado['merge_origen']), int(estado['merge_destino']))
+            user_data.pop('pendientes_revision', None)
+            await _mostrar_lista_pendientes(query, int(estado['pagina']), 'producto')
             return
         if dato == 'd:unit':
             estado['stage'] = 'unit_edit'
@@ -1862,11 +1969,11 @@ async def manejar_callback_pendientes(
                 return
             seleccion: str = dato.split(':')[1]
             if seleccion == 'other':
-                estado['stage'] = 'await_product_name'
+                estado['stage'] = 'await_merge_product_name'
                 _renovar_estado(estado)
                 await _editar_mensaje_seguro(
                     query,
-                    'Escribe el nombre del producto:',
+                    'Escribe el nombre del producto destino:',
                     InlineKeyboardMarkup([[InlineKeyboardButton(
                         '‹ Volver', callback_data='d:back',
                     )]]),
@@ -2026,6 +2133,19 @@ async def manejar_texto_producto(
     teclado_volver = InlineKeyboardMarkup([[InlineKeyboardButton(
         '‹ Volver', callback_data='d:back',
     )]])
+    if stage == 'await_merge_product_name':
+        destino = await asyncio.to_thread(buscar_producto_revision, normalizar_texto(texto_nombre))
+        if destino is None or int(destino) == int(estado['id_item']):
+            await _editar_mensaje_revision(context, estado, 'No encontré otro producto con ese nombre. Escribe otro nombre:', teclado_volver)
+            return
+        conteos = await asyncio.to_thread(_conteos_producto, int(estado['id_item']))
+        origen = await asyncio.to_thread(obtener_detalle_pendiente, 'producto', int(estado['id_item']))
+        destino_detalle = await asyncio.to_thread(obtener_detalle_pendiente, 'producto', int(destino))
+        estado.update({'merge_destino': int(destino), 'stage': 'merge_product_confirm'})
+        await _editar_mensaje_revision(context, estado,
+            f"{origen['nombre_estandar']} pasará a ser {destino_detalle['nombre_estandar']} (se moverán {conteos['lineas']} líneas y {conteos['alias']} alias)",
+            InlineKeyboardMarkup([[InlineKeyboardButton('✅ Sí, fusionar', callback_data='mergeprod:yes')], [InlineKeyboardButton('‹ Cancelar', callback_data='d:back')]]))
+        return
     if stage == 'await_rename_product':
         nombre = normalizar_texto(texto_nombre)
         if not nombre:
@@ -2340,13 +2460,25 @@ async def cmd_categorias(
     if update.message is None:
         return
     _limpiar_espera_nombre(context)
+    args = context.args or []
+    if len(args) > 1:
+        await update.message.reply_text('Uso: /categorias [meses]')
+        return
     try:
-        filas, fecha_desde, fecha_hasta = await _datos_gastos_categoria()
+        meses = int(args[0]) if args else None
+        if meses is not None and meses <= 0:
+            raise ValueError
+    except ValueError:
+        await update.message.reply_text('Uso: /categorias [meses]')
+        return
+    try:
+        filas, fecha_desde, fecha_hasta = await _datos_gastos_categoria(meses)
+        texto = texto_gasto_por_categoria(filas, fecha_desde, fecha_hasta)
+        if not filas:
+            texto += '\nPrueba con /categorias 6 para ver los últimos 6 meses.'
         await _responder_en_trozos(
             update,
-            texto_gasto_por_categoria(
-                filas, fecha_desde, fecha_hasta,
-            )
+            texto
         )
     except Exception:
         logger.exception('[BOT] Error al consultar gastos por categoría')
@@ -2383,13 +2515,25 @@ async def cmd_establecimientos(
     if update.message is None:
         return
     _limpiar_espera_nombre(context)
+    args = context.args or []
+    if len(args) > 1:
+        await update.message.reply_text('Uso: /establecimientos [meses]')
+        return
     try:
-        filas, fecha_desde, fecha_hasta = await _datos_gastos_establecimiento()
+        meses = int(args[0]) if args else None
+        if meses is not None and meses <= 0:
+            raise ValueError
+    except ValueError:
+        await update.message.reply_text('Uso: /establecimientos [meses]')
+        return
+    try:
+        filas, fecha_desde, fecha_hasta = await _datos_gastos_establecimiento(meses)
+        texto = texto_gasto_por_establecimiento(filas, fecha_desde, fecha_hasta)
+        if not filas:
+            texto += '\nPrueba con /establecimientos 6 para ver los últimos 6 meses.'
         await _responder_en_trozos(
             update,
-            texto_gasto_por_establecimiento(
-                filas, fecha_desde, fecha_hasta,
-            )
+            texto
         )
     except Exception:
         logger.exception('[BOT] Error al consultar gastos por establecimiento')
