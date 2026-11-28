@@ -157,62 +157,6 @@ def asignar_producto_a_linea( id_linea: int, id_producto: Optional[int],
         logger.error('[ASIGNAR_PRODUCTO_LINEA] --> error: %s', e)
         raise
 
-#----| Listar lineas sin producto
-def listar_lineas_sin_producto(limite: int = 100) -> List[Dict[str, Any]]:
-    """Devuelve líneas donde id_producto e id_alias son NULL.
-
-    Returns:
-        List[Dict]: Lista de diccionarios con los campos de la línea.
-    """
-    sql = """
-        SELECT id_linea, id_transaccion, nombre_original_ticket, cantidad, unidad_medida, precio_unitario_medida, importe_linea
-        FROM kina.lineas_ticket
-        WHERE id_producto IS NULL
-        ORDER BY id_linea
-        LIMIT %s;
-    """
-    try:
-        with _obtener_cursor() as cur:
-            cur.execute(sql, (limite,))
-            if cur.description is None:
-                return []
-            cols = [desc[0] for desc in cur.description]
-            resultados = [dict(zip(cols, fila)) for fila in cur.fetchall()]
-            return resultados
-    except Exception as e:
-        logger.error('[LISTAR_LINEAS_SIN_PRODUCTO] --> error: %s', e)
-        raise
-
-#----| Obtener transacciones entre fechas
-def obtener_transacciones(fecha_desde: str, fecha_hasta: str,
-                        id_establecimiento: Optional[int] = None) -> List[Dict[str, Any]]:
-    """Obtiene transacciones en rango de fechas, opcionalmente filtrado por establecimiento.
-
-    Returns:
-        List[Dict]: Lista de transacciones.
-    """
-    base_sql = """
-        SELECT id_transaccion, fecha_hora, id_establecimiento, id_categoria, importe_total, tiene_ticket, hash_ticket, origen
-        FROM kina.transacciones
-        WHERE fecha_hora >= %s AND fecha_hora < %s
-    """
-    params: List[Any] = [fecha_desde, fecha_hasta]
-    if id_establecimiento is not None:
-        base_sql += ' AND id_establecimiento = %s'
-        params.append(id_establecimiento)
-    base_sql += ' ORDER BY fecha_hora DESC'
-    try:
-        with _obtener_cursor() as cur:
-            cur.execute(base_sql, tuple(params))
-            if cur.description is None:
-                return []
-            cols = [desc[0] for desc in cur.description]
-            resultados = [dict(zip(cols, fila)) for fila in cur.fetchall()]
-            return resultados
-    except Exception as e:
-        logger.error('[OBTENER_TRANSACCIONES] --> error: %s', e)
-        raise
-
 
 #----| Listar líneas pendientes (sin producto asignado)
 def listar_lineas_pendientes(limite: int = 200) -> List[Dict[str, Any]]:
