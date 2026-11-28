@@ -15,6 +15,7 @@ from telegram.ext import (
 from config.settings import settings
 from src.bot.handler import (
     cmd_ayuda,
+    cmd_cancelar,
     cmd_categorias,
     cmd_clasificar,
     cmd_establecimientos,
@@ -41,6 +42,7 @@ def main() -> None:
     )
     aplicacion.add_handler(CommandHandler('start', cmd_start))
     aplicacion.add_handler(CommandHandler('ayuda', cmd_ayuda))
+    aplicacion.add_handler(CommandHandler('cancelar', cmd_cancelar))
     aplicacion.add_handler(CommandHandler('clasificar', cmd_clasificar))
     aplicacion.add_handler(CommandHandler('revisar', cmd_revisar))
     aplicacion.add_handler(CommandHandler('pendientes', cmd_pendientes))

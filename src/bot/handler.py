@@ -9,6 +9,7 @@ from datetime import date, timedelta
 from typing import Any, Optional
 #--| Terceros
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
+from telegram.error import BadRequest
 from telegram.ext import ContextTypes
 #--| Mis imports
 from config.settings import settings
@@ -51,7 +52,15 @@ from src.bot import graficos
 # pylint: disable=unused-argument
 logger: logging.Logger = logger_personalizado('bot-handler', 'handler.log')
 
+
 ## -- ## -- ## -- ## --| FUNCIONES AUXILIARES|-- ## -- ## -- ## -- ##
+def _obtener_user_data(context: ContextTypes.DEFAULT_TYPE) -> dict[str, Any]:
+    """Obtiene el diccionario user_data del contexto garantizando que no sea None."""
+    if context.user_data is None:
+        return {}
+    return context.user_data
+
+
 #----| Responder en trozos para evitar límite de Telegram
 async def _responder_en_trozos(
         update: Update,
@@ -82,6 +91,39 @@ async def _responder_en_trozos(
     if trozo_actual:
         await mensaje.reply_text(''.join(trozo_actual))
 
+
+async def _editar_mensaje_seguro(
+        destino: Any,
+        texto: str,
+        reply_markup: Optional[InlineKeyboardMarkup] = None,
+        **kwargs: Any) -> None:
+    """Edita un mensaje ignorando el error 'Message is not modified'."""
+    try:
+        if kwargs:
+            await destino.edit_message_text(
+                text=texto,
+                reply_markup=reply_markup,
+                **kwargs,
+            )
+        else:
+            await destino.edit_message_text(
+                texto,
+                reply_markup=reply_markup,
+            )
+    except BadRequest as error:
+        if 'Message is not modified' in str(error):
+            return
+        raise
+
+
+def _limpiar_espera_nombre(context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Limpia el estado de revisión si esperaba el nombre de un producto."""
+    user_data = _obtener_user_data(context)
+    estado: dict[str, Any] = user_data.get('pendientes_revision', {})
+    if estado.get('stage') == 'await_product_name':
+        user_data.pop('pendientes_revision', None)
+
+
 ## -- ## -- ## -- ## --| FUNCIONES|-- ## -- ## -- ## -- ##
 #----| Iniciar bot
 async def cmd_start(
@@ -93,6 +135,7 @@ async def cmd_start(
         return
     if update.message is None:
         return
+    _limpiar_espera_nombre(context)
     await update.message.reply_text(
         'Bot de gastos listo. Comandos disponibles:\n'
         '/start - Iniciar el bot\n'
@@ -117,6 +160,7 @@ async def cmd_ayuda(
         return
     if update.message is None:
         return
+    _limpiar_espera_nombre(context)
     await update.message.reply_text(
         'Comandos disponibles:\n'
         '/start - Iniciar el bot\n'
@@ -154,6 +198,21 @@ async def manejar_foto(
         )
 
 
+#----| Cancelar acción en curso
+async def cmd_cancelar(
+        update: Update,
+        context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Limpia el estado de revisión pendiente y confirma la cancelación."""
+    if (update.effective_user is None
+            or update.effective_user.id != settings.TELEGRAM_USER_ID):
+        return
+    if update.message is None:
+        return
+    user_data = _obtener_user_data(context)
+    user_data.pop('pendientes_revision', None)
+    await update.message.reply_text('Cancelado')
+
+
 #----| Clasificar pendientes
 async def cmd_clasificar(
         update: Update,
@@ -164,6 +223,7 @@ async def cmd_clasificar(
         return
     if update.message is None:
         return
+    _limpiar_espera_nombre(context)
     try:
         resultado = await asyncio.to_thread(clasificar_pendientes)
         await update.message.reply_text(resumen_clasificacion(resultado))
@@ -182,6 +242,7 @@ async def cmd_revisar(
         return
     if update.message is None:
         return
+    _limpiar_espera_nombre(context)
     try:
         filas = await asyncio.to_thread(listar_transacciones_revisar)
         await _responder_en_trozos(update, lista_tickets_revisar(filas))
@@ -192,22 +253,26 @@ async def cmd_revisar(
 
 #----| Listar pendientes de verificación
 async def _obtener_pendientes_pagina(
-        pagina: int) -> tuple[list[dict[str, Any]], int]:
-    """Obtiene la página solicitada o la última página que aún tenga filas."""
+        pagina: int) -> tuple[list[dict[str, Any]], int, bool]:
+    """Obtiene hasta 10 filas de la página solicitada e indica si hay siguiente."""
     pagina_actual: int = max(0, pagina)
     while True:
         filas: list[dict[str, Any]] = await asyncio.to_thread(
             listar_pendientes_verificacion,
             offset=pagina_actual * 10,
-            limite=10,
+            limite=11,
         )
-        if filas or pagina_actual == 0:
-            return filas, pagina_actual
+        hay_siguiente: bool = len(filas) > 10
+        filas_pagina: list[dict[str, Any]] = filas[:10]
+        if filas_pagina or pagina_actual == 0:
+            return filas_pagina, pagina_actual, hay_siguiente
         pagina_actual -= 1
 
 
 def _teclado_pendientes(
-        filas: list[dict[str, Any]], pagina: int) -> InlineKeyboardMarkup:
+        filas: list[dict[str, Any]],
+        pagina: int,
+        hay_siguiente: bool = False) -> InlineKeyboardMarkup:
     """Construye el teclado numerado y los controles de paginación."""
     botones: list[list[InlineKeyboardButton]] = []
     for inicio in range(0, len(filas), 5):
@@ -223,31 +288,33 @@ def _teclado_pendientes(
             '✅ Todos correctos', callback_data=f'ok:{pagina}',
         ),
     ])
-    botones.append([
-        InlineKeyboardButton(
-            '‹ Anterior', callback_data=f'p:{pagina - 1}',
-        ),
-        InlineKeyboardButton(
-            'Siguiente ›', callback_data=f'p:{pagina + 1}',
-        ),
-    ] if pagina > 0 else [
-        InlineKeyboardButton(
-            'Siguiente ›', callback_data=f'p:{pagina + 1}',
-        ),
-    ])
+    fila_paginacion: list[InlineKeyboardButton] = []
+    if pagina > 0:
+        fila_paginacion.append(
+            InlineKeyboardButton('‹ Anterior', callback_data=f'p:{pagina - 1}'),
+        )
+    if hay_siguiente:
+        fila_paginacion.append(
+            InlineKeyboardButton('Siguiente ›', callback_data=f'p:{pagina + 1}'),
+        )
+    if fila_paginacion:
+        botones.append(fila_paginacion)
     return InlineKeyboardMarkup(botones)
 
 
 async def _mostrar_lista_pendientes(query: Any, pagina: int) -> None:
     """Edita el mensaje actual con la página solicitada."""
-    filas, pagina_actual = await _obtener_pendientes_pagina(pagina)
+    filas, pagina_actual, hay_siguiente = await _obtener_pendientes_pagina(
+        pagina,
+    )
     if not filas:
-        await query.edit_message_text('No hay pendientes 🎉')
+        await _editar_mensaje_seguro(query, 'No hay pendientes 🎉')
         return
     texto = lista_pendientes_con_ids(filas, pagina_actual)[0]
-    await query.edit_message_text(
+    await _editar_mensaje_seguro(
+        query,
         texto,
-        reply_markup=_teclado_pendientes(filas, pagina_actual),
+        _teclado_pendientes(filas, pagina_actual, hay_siguiente),
     )
 
 
@@ -285,12 +352,15 @@ async def _mostrar_detalle_pendiente(
         id_item: int,
         pagina: int) -> None:
     """Carga el detalle actualizado y lo muestra en el mismo mensaje."""
+    if query.message is None:
+        return
     detalle = await asyncio.to_thread(
         obtener_detalle_pendiente, tipo, id_item,
     )
     if detalle is None:
         raise LookupError(f'No se encontró {tipo} {id_item}')
-    context.user_data['pendientes_revision'] = {
+    user_data = _obtener_user_data(context)
+    user_data['pendientes_revision'] = {
         'stage': 'detail',
         'tipo': tipo,
         'id_item': id_item,
@@ -299,9 +369,10 @@ async def _mostrar_detalle_pendiente(
         'chat_id': query.message.chat_id,
         'message_id': query.message.message_id,
     }
-    await query.edit_message_text(
+    await _editar_mensaje_seguro(
+        query,
         _texto_detalle_pendiente(detalle),
-        reply_markup=_teclado_detalle(),
+        _teclado_detalle(),
     )
 
 
@@ -311,11 +382,12 @@ async def _editar_mensaje_revision(
         texto: str,
         teclado: Optional[InlineKeyboardMarkup] = None) -> None:
     """Edita el mensaje que inició el flujo de revisión."""
-    await context.bot.edit_message_text(
+    await _editar_mensaje_seguro(
+        context.bot,
+        texto,
+        teclado,
         chat_id=estado['chat_id'],
         message_id=estado['message_id'],
-        text=texto,
-        reply_markup=teclado,
     )
 
 
@@ -323,7 +395,7 @@ async def _marcar_fila_verificada(fila: dict[str, Any]) -> None:
     """Marca la fila y, para alias, también el producto asociado."""
     tipo: str = str(fila['tipo'])
     id_item: int = int(fila['id_alias'] if tipo == 'alias'
-                       else fila['id_producto'])
+                        else fila['id_producto'])
     detalle = None
     if tipo == 'alias':
         detalle = await asyncio.to_thread(
@@ -351,15 +423,16 @@ async def cmd_pendientes(
         return
     if update.message is None:
         return
+    _limpiar_espera_nombre(context)
     try:
-        filas, pagina = await _obtener_pendientes_pagina(0)
+        filas, pagina, hay_siguiente = await _obtener_pendientes_pagina(0)
         if not filas:
             await update.message.reply_text('No hay pendientes 🎉')
             return
         texto = lista_pendientes_con_ids(filas, pagina)[0]
         await update.message.reply_text(
             texto,
-            reply_markup=_teclado_pendientes(filas, pagina),
+            reply_markup=_teclado_pendientes(filas, pagina, hay_siguiente),
         )
     except Exception:
         logger.exception('[BOT] Error al listar pendientes de verificación')
@@ -376,12 +449,25 @@ async def manejar_callback_pendientes(
     query = update.callback_query
     if query is None:
         return
-    await query.answer()
     if (update.effective_user is None
             or update.effective_user.id != settings.TELEGRAM_USER_ID):
+        await query.answer()
         return
 
+    user_data = _obtener_user_data(context)
     dato: str = query.data or ''
+    if dato.startswith(('d:', 'cat:', 'unit:', 'prod:')):
+        estado_actual: dict[str, Any] = user_data.get(
+            'pendientes_revision', {},
+        )
+        if not estado_actual:
+            await query.answer(
+                'Sesión caducada, usa /pendientes',
+                show_alert=True,
+            )
+            return
+    await query.answer()
+
     try:
         if dato.startswith('p:'):
             await _mostrar_lista_pendientes(query, int(dato.split(':')[1]))
@@ -389,7 +475,7 @@ async def manejar_callback_pendientes(
         if dato.startswith('v:'):
             _, pagina_txt, numero_txt = dato.split(':')
             pagina: int = int(pagina_txt)
-            filas, pagina_actual = await _obtener_pendientes_pagina(pagina)
+            filas, pagina_actual, _ = await _obtener_pendientes_pagina(pagina)
             numero: int = int(numero_txt)
             if numero < 1 or numero > len(filas):
                 await _mostrar_lista_pendientes(query, pagina_actual)
@@ -405,14 +491,14 @@ async def manejar_callback_pendientes(
             return
         if dato.startswith('ok:'):
             pagina = int(dato.split(':')[1])
-            filas, pagina_actual = await _obtener_pendientes_pagina(pagina)
+            filas, pagina_actual, _ = await _obtener_pendientes_pagina(pagina)
             for fila in filas:
                 await _marcar_fila_verificada(fila)
-            context.user_data.pop('pendientes_revision', None)
+            user_data.pop('pendientes_revision', None)
             await _mostrar_lista_pendientes(query, pagina_actual)
             return
 
-        estado: dict[str, Any] = context.user_data.get(
+        estado: dict[str, Any] = user_data.get(
             'pendientes_revision', {},
         )
         if dato == 'd:back':
@@ -429,7 +515,7 @@ async def manejar_callback_pendientes(
                 'id_producto': estado['id_item'],
             })
             pagina = int(estado['pagina'])
-            context.user_data.pop('pendientes_revision', None)
+            user_data.pop('pendientes_revision', None)
             await _mostrar_lista_pendientes(query, pagina)
             return
         if dato == 'd:category':
@@ -445,16 +531,18 @@ async def manejar_callback_pendientes(
                 InlineKeyboardButton('‹ Volver', callback_data='d:back'),
             ])
             estado['stage'] = 'category_edit'
-            await query.edit_message_text(
+            await _editar_mensaje_seguro(
+                query,
                 'Selecciona la categoría:',
-                reply_markup=InlineKeyboardMarkup(botones),
+                InlineKeyboardMarkup(botones),
             )
             return
         if dato == 'd:unit':
             estado['stage'] = 'unit_edit'
-            await query.edit_message_text(
+            await _editar_mensaje_seguro(
+                query,
                 'Selecciona la unidad:',
-                reply_markup=InlineKeyboardMarkup([
+                InlineKeyboardMarkup([
                     [
                         InlineKeyboardButton('kg', callback_data='unit:kg'),
                         InlineKeyboardButton('l', callback_data='unit:l'),
@@ -466,9 +554,10 @@ async def manejar_callback_pendientes(
             return
         if dato == 'd:product':
             if estado.get('tipo') != 'alias':
-                await query.edit_message_text(
+                await _editar_mensaje_seguro(
+                    query,
                     'Este producto no tiene un alias que se pueda reasignar.',
-                    reply_markup=_teclado_detalle(),
+                    _teclado_detalle(),
                 )
                 return
             detalle = await asyncio.to_thread(
@@ -497,9 +586,10 @@ async def manejar_callback_pendientes(
                 )],
             ])
             estado['stage'] = 'product_edit'
-            await query.edit_message_text(
+            await _editar_mensaje_seguro(
+                query,
                 'Selecciona el producto correcto:',
-                reply_markup=InlineKeyboardMarkup(botones),
+                InlineKeyboardMarkup(botones),
             )
             return
         if dato.startswith('cat:'):
@@ -521,9 +611,10 @@ async def manejar_callback_pendientes(
             if estado.get('stage') == 'new_category':
                 estado['id_categoria'] = id_categoria
                 estado['stage'] = 'new_unit'
-                await query.edit_message_text(
+                await _editar_mensaje_seguro(
+                    query,
                     'Selecciona la unidad:',
-                    reply_markup=InlineKeyboardMarkup([
+                    InlineKeyboardMarkup([
                         [
                             InlineKeyboardButton(
                                 'kg', callback_data='unit:kg',
@@ -578,7 +669,8 @@ async def manejar_callback_pendientes(
             seleccion: str = dato.split(':')[1]
             if seleccion == 'other':
                 estado['stage'] = 'await_product_name'
-                await query.edit_message_text(
+                await _editar_mensaje_seguro(
+                    query,
                     'Escribe el nombre del producto:',
                 )
                 return
@@ -594,8 +686,9 @@ async def manejar_callback_pendientes(
     except Exception:
         logger.exception('[BOT] Error al gestionar pendientes inline')
         try:
-            await query.edit_message_text(
-                'No se pudo completar la acción. Inténtalo de nuevo más tarde.'
+            await _editar_mensaje_seguro(
+                query,
+                'No se pudo completar la acción. Inténtalo de nuevo más tarde.',
             )
         except Exception:
             logger.exception(
@@ -613,7 +706,8 @@ async def manejar_texto_producto(
         return
     if update.message is None:
         return
-    estado: dict[str, Any] = context.user_data.get(
+    user_data = _obtener_user_data(context)
+    estado: dict[str, Any] = user_data.get(
         'pendientes_revision', {},
     )
     if estado.get('stage') != 'await_product_name':
@@ -687,6 +781,7 @@ async def cmd_verificado(
         return
     if update.message is None:
         return
+    _limpiar_espera_nombre(context)
     mensaje_uso: str = 'Uso: /verificado alias 123 o /verificado producto 45'
     args = context.args or []
     if len(args) != 2 or args[0] not in ('alias', 'producto'):
@@ -728,6 +823,7 @@ async def cmd_gasto(
         return
     if update.message is None:
         return
+    _limpiar_espera_nombre(context)
     args = context.args or []
     if len(args) > 1:
         await update.message.reply_text('Uso: /gasto [meses]')
@@ -771,6 +867,7 @@ async def cmd_categorias(
         return
     if update.message is None:
         return
+    _limpiar_espera_nombre(context)
     hoy: date = date.today()
     fecha_desde: date = hoy.replace(day=1)
     fecha_hasta_consulta: date = hoy + timedelta(days=1)
@@ -794,11 +891,11 @@ async def cmd_categorias(
         return
     try:
         imagen: Any = await asyncio.to_thread(
-                graficos.grafico_gasto_por_categoria,
-                filas,
-                fecha_desde.isoformat(),
-                hoy.isoformat(),
-            )
+            graficos.grafico_gasto_por_categoria,
+            filas,
+            fecha_desde.isoformat(),
+            hoy.isoformat(),
+        )
         if imagen:
             await update.message.reply_photo(photo=imagen)
     except ModuleNotFoundError as error:
@@ -820,6 +917,7 @@ async def cmd_establecimientos(
         return
     if update.message is None:
         return
+    _limpiar_espera_nombre(context)
     hoy: date = date.today()
     fecha_desde: date = hoy.replace(day=1)
     fecha_hasta_consulta: date = hoy + timedelta(days=1)
