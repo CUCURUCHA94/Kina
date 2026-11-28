@@ -63,6 +63,7 @@ CREATE TABLE IF NOT EXISTS kina.Transacciones (
     id_establecimiento INT,
     id_categoria INT, --NULL si es supermercado (el detalle va en Lineas_Ticket)
     importe_total NUMERIC(12, 2) NOT NULL,
+    estado VARCHAR(10) NOT NULL DEFAULT 'ok' CHECK (estado IN ('ok', 'revisar')),
     tiene_ticket BOOLEAN NOT NULL DEFAULT FALSE,
     hash_ticket VARCHAR(64), --para detectar el mismo ticket subido dos veces
     origen VARCHAR(10) NOT NULL DEFAULT 'ticket' CHECK (origen IN ('ticket', 'manual')),

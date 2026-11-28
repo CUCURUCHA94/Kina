@@ -80,6 +80,7 @@ def insertar_transaccion(importe_total: float, id_establecimiento: int,
                         id_categoria: Optional[int], tiene_ticket: bool,
                         hash_ticket: Optional[str], origen: str,
                         fecha_hora: Optional[datetime] = None,
+                        estado: str = 'ok',
                         cursor: Optional[Any] = None,) -> int:
     """Inserta una transacción y devuelve su id.
 
@@ -89,14 +90,14 @@ def insertar_transaccion(importe_total: float, id_establecimiento: int,
 
     sql = """
         INSERT INTO kina.transacciones
-        (fecha_hora, id_establecimiento, id_categoria, importe_total, tiene_ticket, hash_ticket, origen)
-        VALUES (COALESCE(%s, NOW()), %s, %s, %s, %s, %s, %s)
+        (fecha_hora, id_establecimiento, id_categoria, importe_total, estado, tiene_ticket, hash_ticket, origen)
+        VALUES (COALESCE(%s, NOW()), %s, %s, %s, %s, %s, %s, %s)
         RETURNING id_transaccion;
     """
     try:
         with _obtener_cursor(cursor) as cur:
             cur.execute(sql, (fecha_hora, id_establecimiento, id_categoria, importe_total,
-                                tiene_ticket, hash_ticket, origen))
+                                estado, tiene_ticket, hash_ticket, origen))
             fila = cur.fetchone()
             if fila is None:
                 raise RuntimeError('Fallo al obtener id transaccion')
@@ -155,6 +156,62 @@ def asignar_producto_a_linea( id_linea: int, id_producto: Optional[int],
             return cur.rowcount > 0
     except Exception as e:
         logger.error('[ASIGNAR_PRODUCTO_LINEA] --> error: %s', e)
+        raise
+
+#----| Obtener transacciones entre fechas
+def obtener_transacciones(fecha_desde: str, fecha_hasta: str,
+                        id_establecimiento: Optional[int] = None) -> List[Dict[str, Any]]:
+    """Obtiene transacciones en rango de fechas, opcionalmente filtrado por establecimiento.
+
+    Returns:
+        List[Dict]: Lista de transacciones.
+    """
+    base_sql = """
+        SELECT id_transaccion, fecha_hora, id_establecimiento, id_categoria, importe_total, tiene_ticket, hash_ticket, origen
+        FROM kina.transacciones
+        WHERE fecha_hora >= %s AND fecha_hora < %s
+    """
+    params: List[Any] = [fecha_desde, fecha_hasta]
+    if id_establecimiento is not None:
+        base_sql += ' AND id_establecimiento = %s'
+        params.append(id_establecimiento)
+    base_sql += ' ORDER BY fecha_hora DESC'
+    try:
+        with _obtener_cursor() as cur:
+            cur.execute(base_sql, tuple(params))
+            if cur.description is None:
+                return []
+            cols = [desc[0] for desc in cur.description]
+            resultados = [dict(zip(cols, fila)) for fila in cur.fetchall()]
+            return resultados
+    except Exception as e:
+        logger.error('[OBTENER_TRANSACCIONES] --> error: %s', e)
+        raise
+
+
+#----| Listar transacciones para revisar
+def listar_transacciones_revisar(limite: int = 50) -> List[Dict[str, Any]]:
+    """Devuelve transacciones marcadas para revisión manual."""
+    sql = """
+        SELECT t.id_transaccion, t.fecha_hora, t.importe_total,
+                e.nombre AS nombre_establecimiento
+        FROM kina.transacciones t
+        LEFT JOIN kina.establecimientos e
+            ON t.id_establecimiento = e.id_establecimiento
+        WHERE t.estado = 'revisar'
+        ORDER BY t.fecha_hora DESC
+        LIMIT %s;
+    """
+    try:
+        with _obtener_cursor() as cur:
+            cur.execute(sql, (limite,))
+            if cur.description is None:
+                return []
+            cols = [desc[0] for desc in cur.description]
+            resultados = [dict(zip(cols, fila)) for fila in cur.fetchall()]
+            return resultados
+    except Exception as e:
+        logger.error('[LISTAR_TRANSACCIONES_REVISAR] --> error: %s', e)
         raise
 
 
