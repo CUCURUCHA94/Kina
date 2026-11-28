@@ -84,6 +84,7 @@ def _reintentar_llamada(
             if status_code not in (429, 500, 503) or intento == 2:
                 raise
             time.sleep(2 ** intento)
+    return ''
 
 
 ## -- ## -- ## -- ## --| FUNCIONES |-- ## -- ## -- ## -- ##
