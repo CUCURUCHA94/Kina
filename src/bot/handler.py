@@ -1,5 +1,4 @@
 """Manejadores asíncronos de comandos y mensajes del bot de Telegram."""
-
 ## -- ## -- ## -- ## --| IMPORT|-- ## -- ## -- ## -- ##
 #--| Librerias Python
 import asyncio
@@ -26,6 +25,7 @@ from src.bot.formateo import (
     texto_gasto_por_categoria,
     texto_gasto_por_establecimiento,
 )
+from src.bot.menu import TEXTO_AYUDA
 from src.database.transacciones import listar_transacciones_revisar
 from src.database.catalogo import (
     guardar_formato_alias,
@@ -722,20 +722,7 @@ async def cmd_start(
     if update.message is None:
         return
     _limpiar_espera_nombre(context)
-    await update.message.reply_text(
-        'Bot de gastos listo. Comandos disponibles:\n'
-        '/start - Iniciar el bot\n'
-        '/ayuda - Mostrar esta ayuda\n'
-        '/clasificar - Clasificar líneas pendientes\n'
-        '/revisar - Ver tickets por revisar\n'
-        '/pendientes - Ver elementos por verificar\n'
-        '/verificado <alias|producto> <id> - Marcar un elemento verificado\n'
-        '/compra <texto> - Registrar una compra manual\n'
-        '/precio <texto> - Consultar el precio de un producto\n'
-        '/gasto [meses] - Consultar gastos mensuales (por defecto 6)\n'
-        '/categorias - Gastos por categoría del mes actual\n'
-        '/establecimientos - Gastos por establecimiento del mes actual'
-    )
+    await update.message.reply_text(TEXTO_AYUDA)
 
 
 #----| Mostrar ayuda
@@ -749,21 +736,7 @@ async def cmd_ayuda(
     if update.message is None:
         return
     _limpiar_espera_nombre(context)
-    await update.message.reply_text(
-        'Comandos disponibles:\n'
-        '/start - Iniciar el bot\n'
-        '/ayuda - Mostrar esta ayuda\n'
-        '/clasificar - Clasificar líneas pendientes\n'
-        '/revisar - Ver tickets por revisar\n'
-        '/pendientes - Ver elementos por verificar\n'
-        '/cancelar - Cancelar acción en curso\n'
-        '/verificado <alias|producto> <id> - Marcar un elemento verificado\n'
-        '/compra <texto> - Registrar una compra manual\n'
-        '/precio <texto> - Consultar el precio de un producto\n'
-        '/gasto [meses] - Consultar gastos mensuales (por defecto 6)\n'
-        '/categorias - Gastos por categoría del mes actual\n'
-        '/establecimientos - Gastos por establecimiento del mes actual'
-    )
+    await update.message.reply_text(TEXTO_AYUDA)
 
 
 async def cmd_compra(
@@ -814,11 +787,52 @@ async def cmd_precio(
         await update.message.reply_text('Uso: /precio <texto>')
         return
     try:
-        respuesta = await asyncio.to_thread(responder_consulta, texto)
+        respuesta = await _consultar_precio(texto)
         await update.message.reply_text(respuesta)
     except Exception:
         logger.exception('[BOT] Error al responder consulta de precio')
         await update.message.reply_text('No se pudo consultar el precio.')
+
+
+async def _consultar_precio(texto: str) -> str:
+    """Obtiene la respuesta que comparten /precio y el menú."""
+    return await asyncio.to_thread(responder_consulta, texto)
+
+
+async def _datos_gasto_mensual(meses: int) -> list[dict[str, Any]]:
+    return await asyncio.to_thread(gasto_por_mes, meses)
+
+
+async def _datos_gastos_categoria() -> tuple[list[dict[str, Any]], str, str]:
+    hoy = date.today()
+    desde = hoy.replace(day=1)
+    hasta_consulta = hoy + timedelta(days=1)
+    filas = await asyncio.to_thread(
+        gasto_por_categoria, desde.isoformat(), hasta_consulta.isoformat(),
+    )
+    return filas, desde.isoformat(), hoy.isoformat()
+
+
+async def _datos_gastos_establecimiento(
+        ) -> tuple[list[dict[str, Any]], str, str]:
+    hoy = date.today()
+    desde = hoy.replace(day=1)
+    hasta_consulta = hoy + timedelta(days=1)
+    filas = await asyncio.to_thread(
+        gasto_por_establecimiento,
+        desde.isoformat(), hasta_consulta.isoformat(),
+    )
+    return filas, desde.isoformat(), hoy.isoformat()
+
+
+async def _clasificar_y_resumir() -> str:
+    resultado = await asyncio.to_thread(clasificar_pendientes)
+    return resumen_clasificacion(resultado)
+
+
+async def _texto_tickets_revisar() -> str:
+    filas = await asyncio.to_thread(listar_transacciones_revisar)
+    return lista_tickets_revisar(filas)
 
 
 #----| Procesar foto de ticket
@@ -986,8 +1000,7 @@ async def cmd_clasificar(
         return
     _limpiar_espera_nombre(context)
     try:
-        resultado = await asyncio.to_thread(clasificar_pendientes)
-        await update.message.reply_text(resumen_clasificacion(resultado))
+        await update.message.reply_text(await _clasificar_y_resumir())
     except Exception:
         logger.exception('[BOT] Error al clasificar pendientes')
         await update.message.reply_text('No se pudieron clasificar los pendientes.')
@@ -1005,8 +1018,7 @@ async def cmd_revisar(
         return
     _limpiar_espera_nombre(context)
     try:
-        filas = await asyncio.to_thread(listar_transacciones_revisar)
-        await _responder_en_trozos(update, lista_tickets_revisar(filas))
+        await _responder_en_trozos(update, await _texto_tickets_revisar())
     except Exception:
         logger.exception('[BOT] Error al listar tickets por revisar')
         await update.message.reply_text('No se pudieron consultar los tickets.')
@@ -2060,7 +2072,7 @@ async def cmd_gasto(
         await update.message.reply_text('Uso: /gasto [meses]')
         return
     try:
-        filas = await asyncio.to_thread(gasto_por_mes, meses)
+        filas = await _datos_gasto_mensual(meses)
         await _responder_en_trozos(update, texto_gasto_mensual(filas))
     except Exception:
         logger.exception('[BOT] Error al consultar el gasto mensual')
@@ -2092,19 +2104,12 @@ async def cmd_categorias(
     if update.message is None:
         return
     _limpiar_espera_nombre(context)
-    hoy: date = date.today()
-    fecha_desde: date = hoy.replace(day=1)
-    fecha_hasta_consulta: date = hoy + timedelta(days=1)
     try:
-        filas = await asyncio.to_thread(
-            gasto_por_categoria,
-            fecha_desde.isoformat(),
-            fecha_hasta_consulta.isoformat(),
-        )
+        filas, fecha_desde, fecha_hasta = await _datos_gastos_categoria()
         await _responder_en_trozos(
             update,
             texto_gasto_por_categoria(
-                filas, fecha_desde.isoformat(), hoy.isoformat(),
+                filas, fecha_desde, fecha_hasta,
             )
         )
     except Exception:
@@ -2117,8 +2122,8 @@ async def cmd_categorias(
         imagen: Any = await asyncio.to_thread(
             graficos.grafico_gasto_por_categoria,
             filas,
-            fecha_desde.isoformat(),
-            hoy.isoformat(),
+            fecha_desde,
+            fecha_hasta,
         )
         if imagen:
             await update.message.reply_photo(photo=imagen)
@@ -2142,19 +2147,12 @@ async def cmd_establecimientos(
     if update.message is None:
         return
     _limpiar_espera_nombre(context)
-    hoy: date = date.today()
-    fecha_desde: date = hoy.replace(day=1)
-    fecha_hasta_consulta: date = hoy + timedelta(days=1)
     try:
-        filas = await asyncio.to_thread(
-            gasto_por_establecimiento,
-            fecha_desde.isoformat(),
-            fecha_hasta_consulta.isoformat(),
-        )
+        filas, fecha_desde, fecha_hasta = await _datos_gastos_establecimiento()
         await _responder_en_trozos(
             update,
             texto_gasto_por_establecimiento(
-                filas, fecha_desde.isoformat(), hoy.isoformat(),
+                filas, fecha_desde, fecha_hasta,
             )
         )
     except Exception:
@@ -2167,8 +2165,8 @@ async def cmd_establecimientos(
         imagen: Any = await asyncio.to_thread(
             graficos.grafico_gasto_por_establecimiento,
             filas,
-            fecha_desde.isoformat(),
-            hoy.isoformat(),
+            fecha_desde,
+            fecha_hasta,
         )
         if imagen:
             await update.message.reply_photo(photo=imagen)
