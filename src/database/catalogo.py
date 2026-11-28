@@ -451,3 +451,81 @@ def marcar_producto_verificado(id_producto: int) -> bool:
     except Exception as e:
         logger.error('[CATALOGO] --> Error al verificar producto: %s', e)
         raise
+
+
+#----| Guardar formato de alias
+def guardar_formato_alias(id_alias: int, modo: str,
+                          cantidad: Optional[float] = None,
+                          unidad: Optional[str] = None) -> bool:
+    """Guarda el formato fijo o variable asociado a un alias."""
+    if modo not in ('fijo', 'variable'):
+        logger.warning('[CATALOGO] --> Modo de formato no válido: %s', modo)
+        return False
+    if modo == 'fijo' and (cantidad is None or unidad is None):
+        logger.warning('[CATALOGO] --> El formato fijo requiere cantidad y unidad')
+        return False
+    if cantidad is not None and cantidad <= 0:
+        logger.warning('[CATALOGO] --> Cantidad de formato no válida: %s', cantidad)
+        return False
+    if unidad is not None and unidad not in ('kg', 'l', 'ud'):
+        logger.warning('[CATALOGO] --> Unidad de formato no válida: %s', unidad)
+        return False
+    sql = """
+        UPDATE kina.Alias_Productos
+        SET formato_modo = %s, formato_cantidad = %s, formato_unidad = %s
+        WHERE id_alias = %s;
+    """
+    try:
+        with _obtener_cursor() as cur:
+            cur.execute(sql, (modo, cantidad, unidad, id_alias))
+            return cur.rowcount > 0
+    except Exception as e:
+        logger.error('[CATALOGO] --> Error al guardar formato de alias: %s', e)
+        raise
+
+
+#----| Obtener formato de alias
+def obtener_formato_alias(id_alias: int) -> Optional[Dict[str, Any]]:
+    """Devuelve el modo, cantidad y unidad configurados para un alias."""
+    sql = """
+        SELECT formato_modo, formato_cantidad, formato_unidad
+        FROM kina.Alias_Productos
+        WHERE id_alias = %s;
+    """
+    try:
+        with _obtener_cursor() as cur:
+            cur.execute(sql, (id_alias,))
+            fila = cur.fetchone()
+            if fila is None:
+                return None
+            cols = [desc[0] for desc in cur.description]
+            return dict(zip(cols, fila))
+    except Exception as e:
+        logger.error('[CATALOGO] --> Error al obtener formato de alias: %s', e)
+        raise
+
+
+#----| Obtener última medida de alias
+def ultima_medida_alias(id_alias: int) -> Optional[Dict[str, Any]]:
+    """Devuelve cantidad_medida y unidad_base de la última línea medida."""
+    sql = """
+        SELECT lt.cantidad_medida, lt.unidad_base
+        FROM kina.Lineas_Ticket lt
+        JOIN kina.Transacciones t ON t.id_transaccion = lt.id_transaccion
+        WHERE lt.id_alias = %s
+            AND lt.cantidad_medida IS NOT NULL
+            AND lt.unidad_base IS NOT NULL
+        ORDER BY t.fecha_hora DESC, lt.id_linea DESC
+        LIMIT 1;
+    """
+    try:
+        with _obtener_cursor() as cur:
+            cur.execute(sql, (id_alias,))
+            fila = cur.fetchone()
+            if fila is None:
+                return None
+            cols = [desc[0] for desc in cur.description]
+            return dict(zip(cols, fila))
+    except Exception as e:
+        logger.error('[CATALOGO] --> Error al obtener última medida de alias: %s', e)
+        raise

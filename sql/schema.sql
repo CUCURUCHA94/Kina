@@ -46,6 +46,9 @@ CREATE TABLE IF NOT EXISTS kina.Alias_Productos (
     origen VARCHAR(10) NOT NULL DEFAULT 'ia',
     confianza NUMERIC(3, 2),
     verificado BOOLEAN NOT NULL DEFAULT FALSE,
+    formato_modo TEXT NULL CHECK (formato_modo IN ('fijo', 'variable')),
+    formato_cantidad NUMERIC(10, 3) NULL CHECK (formato_cantidad > 0),
+    formato_unidad TEXT NULL CHECK (formato_unidad IN ('kg', 'l', 'ud')),
     fecha_creacion TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
     fecha_verificacion TIMESTAMP WITH TIME ZONE,
     FOREIGN KEY (id_producto) REFERENCES kina.Productos(id_producto) ON DELETE CASCADE,
@@ -55,6 +58,23 @@ CREATE TABLE IF NOT EXISTS kina.Alias_Productos (
     UNIQUE NULLS DISTINCT (id_establecimiento, alias)
 );
 CREATE INDEX IF NOT EXISTS alias_pendientes ON kina.Alias_Productos (verificado) WHERE verificado = FALSE;
+
+--| #--#--# TICKETS PENDIENTES #--#--# |--
+CREATE TABLE IF NOT EXISTS kina.Tickets_Pendientes (
+    id_pendiente SERIAL PRIMARY KEY,
+    telegram_file_id TEXT NOT NULL,
+    chat_id BIGINT,
+    message_id BIGINT,
+    estado TEXT NOT NULL DEFAULT 'pendiente'
+        CHECK (estado IN ('pendiente', 'procesando', 'procesado', 'error')),
+    intentos INT NOT NULL DEFAULT 0,
+    error TEXT,
+    fecha_forzada DATE,
+    id_transaccion INT NULL,
+    fecha_creacion TIMESTAMPTZ DEFAULT NOW(),
+    FOREIGN KEY (id_transaccion)
+        REFERENCES kina.Transacciones(id_transaccion) ON DELETE SET NULL
+);
 
 --| #--#--# TRANSACCIONES #--#--# |--
 CREATE TABLE IF NOT EXISTS kina.Transacciones (
@@ -84,6 +104,9 @@ CREATE TABLE IF NOT EXISTS kina.Lineas_Ticket (
     unidad_medida VARCHAR(20),
     precio_unitario_medida NUMERIC(10, 2),
     importe_linea NUMERIC(10, 2) NOT NULL,
+    cantidad_medida NUMERIC(12, 3) NULL,
+    unidad_base TEXT NULL CHECK (unidad_base IN ('kg', 'l', 'ud')),
+    precio_por_base NUMERIC(12, 4) NULL,
     CHECK (unidad_medida IN ('kg', 'g', 'l', 'ml', 'ud')),
     FOREIGN KEY (id_transaccion) REFERENCES kina.Transacciones(id_transaccion) ON DELETE CASCADE,
     FOREIGN KEY (id_producto) REFERENCES kina.Productos(id_producto) ON DELETE RESTRICT,
@@ -100,6 +123,24 @@ FROM kina.Lineas_Ticket l
 JOIN kina.Transacciones t ON t.id_transaccion = l.id_transaccion
 WHERE l.id_producto IS NOT NULL AND l.precio_unitario_medida IS NOT NULL
 ORDER BY l.id_producto, t.id_establecimiento, t.fecha_hora DESC;
+
+CREATE OR REPLACE VIEW kina.v_precio_por_base AS
+SELECT DISTINCT ON (l.id_producto, t.id_establecimiento)
+    l.id_producto,
+    p.nombre_estandar,
+    t.id_establecimiento,
+    e.nombre AS establecimiento,
+    t.fecha_hora,
+    l.precio_por_base,
+    l.unidad_base,
+    l.cantidad_medida
+FROM kina.Lineas_Ticket l
+JOIN kina.Transacciones t ON t.id_transaccion = l.id_transaccion
+JOIN kina.Productos p ON p.id_producto = l.id_producto
+LEFT JOIN kina.Establecimientos e
+    ON e.id_establecimiento = t.id_establecimiento
+WHERE l.precio_por_base IS NOT NULL
+ORDER BY l.id_producto, t.id_establecimiento, t.fecha_hora DESC, l.id_linea DESC;
 
 --| #--#--# EXTENSIONES PARA BUSCAR SIMILITUD + INDICES#--#--# |--
 CREATE EXTENSION IF NOT EXISTS pg_trgm;
