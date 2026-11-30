@@ -6,6 +6,10 @@ from datetime import date
 from telegram import InlineKeyboardMarkup, InlineKeyboardButton, Update
 from telegram.ext import ContextTypes
 from config.settings import settings
+from src.bot.handlers.common import CADUCIDAD_ESTADO_SEGUNDOS
+from src.bot.handlers.compra import _mostrar_borrador_compra
+from src.bot.handlers.precios import _consultar_precio
+from src.servicios.revision import listar_productos_similares
 from src.bot.menu_handlers.shared import (
     logger,
 )
@@ -44,7 +48,6 @@ async def manejar_texto_menu(
         return
     try:
         if clave_estado == 'menu_compra':
-            from src.bot import handler
             from src.servicios.compra_manual import interpretar_compra, resolver_borrador
 
             borrador = await asyncio.to_thread(interpretar_compra, texto, date.today())
@@ -54,16 +57,14 @@ async def manejar_texto_menu(
                 'token': str(time.time_ns()),
                 'chat_id': estado['chat_id'],
                 'message_id': estado['message_id'],
-                'expira_en': time.time() + handler.CADUCIDAD_ESTADO_SEGUNDOS,
+                'expira_en': time.time() + CADUCIDAD_ESTADO_SEGUNDOS,
                 'stage': 'preview',
             }
             user_data['compra_manual'] = estado_compra
             user_data.pop('menu_compra', None)
-            await handler._mostrar_borrador_compra(context, estado_compra)
+            await _mostrar_borrador_compra(context, estado_compra)
             return
         if clave_estado == 'menu_productos':
-            from src.bot.handler import listar_productos_similares
-
             productos = await asyncio.to_thread(
                 listar_productos_similares, texto, 5,
             )
@@ -78,8 +79,6 @@ async def manejar_texto_menu(
                          else 'No hay productos similares.')
             teclado = InlineKeyboardMarkup(botones)
         else:
-            from src.bot.handler import _consultar_precio
-
             resultado = await _consultar_precio(texto)
             teclado = _teclado_volver_menu([])
         await context.bot.edit_message_text(

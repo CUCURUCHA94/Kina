@@ -1,10 +1,15 @@
-"""Entrada de texto de los flujos de revision."""
+"""Entrada de texto de los flujos de revisión."""
 
+## -- ## -- ## -- ## --| IMPORT |-- ## -- ## -- ## -- ##
+#--| Librerias Python
 import asyncio
+import logging
 import math
 from typing import Optional, Any
+#--| Terceros
 from telegram import Update, InlineKeyboardMarkup, InlineKeyboardButton
 from telegram.ext import ContextTypes
+#--| Mis imports
 from config.settings import settings
 from src.database.catalogo import obtener_formato_alias
 from src.servicios.normalizacion import normalizar_texto
@@ -18,9 +23,6 @@ from src.servicios.revision import (
     actualizar_categoria_producto,
 )
 from src.servicios.compra_manual import actualizar_campo, resolver_borrador
-from src.bot.handlers.common import (
-    logger,
-)
 from src.bot.handlers.tickets import (
     _conteos_producto,
 )
@@ -43,9 +45,19 @@ from src.bot.handlers.compra import (
 from src.bot.handlers.pendientes_callbacks import (
     _reasignar_alias_y_recalcular,
 )
+from src.utils.logger import logger_personalizado
+
+
+#----| Logger personalizado
+logger: logging.Logger = logger_personalizado(
+    'bot-pendientes-texto',
+    'pendientes_texto.log',
+)
 
 
 
+## -- ## -- ## -- ## --| FUNCIONES |-- ## -- ## -- ## -- ##
+#----| Procesar texto de los flujos interactivos
 async def manejar_texto_producto(
         update: Update,
         context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -57,6 +69,7 @@ async def manejar_texto_producto(
         return
     user_data = _obtener_user_data(context)
 
+    #Así se priorizan flujos de compra y medida antes del texto de revisión.
     compra: dict[str, Any] = user_data.get('compra_manual', {})
     if compra:
         if _estado_caducado(compra):
@@ -181,9 +194,18 @@ async def manejar_texto_producto(
         conteos = await asyncio.to_thread(_conteos_producto, int(estado['id_item']))
         origen = await asyncio.to_thread(obtener_detalle_pendiente, 'producto', int(estado['id_item']))
         destino_detalle = await asyncio.to_thread(obtener_detalle_pendiente, 'producto', int(destino))
+        if origen is None or destino_detalle is None:
+            raise LookupError(
+                'No se encontró uno de los productos seleccionados',
+            )
         estado.update({'merge_destino': int(destino), 'stage': 'merge_product_confirm'})
+        nombre_origen = origen['nombre_estandar']
+        nombre_destino = destino_detalle['nombre_estandar']
+        lineas = conteos['lineas']
+        alias = conteos['alias']
         await _editar_mensaje_revision(context, estado,
-            f"{origen['nombre_estandar']} pasará a ser {destino_detalle['nombre_estandar']} (se moverán {conteos['lineas']} líneas y {conteos['alias']} alias)",
+            f'{nombre_origen} pasará a ser {nombre_destino} '
+            f'(se moverán {lineas} líneas y {alias} alias)',
             InlineKeyboardMarkup([[InlineKeyboardButton('✅ Sí, fusionar', callback_data='mergeprod:yes')], [InlineKeyboardButton('‹ Cancelar', callback_data='d:back')]]))
         return
     if stage == 'await_rename_product':
@@ -343,7 +365,7 @@ async def manejar_texto_producto(
         botones = [
             [InlineKeyboardButton(
                 str(categoria['nombre']),
-                callback_data=f"cat:{categoria['id_categoria']}",
+                callback_data='cat:' + str(categoria['id_categoria']),
             )]
             for categoria in categorias
         ]
@@ -366,6 +388,7 @@ async def manejar_texto_producto(
         )
 
 
+#----| Mostrar detalle después de procesar un nombre
 async def _mostrar_detalle_por_mensaje(
         context: ContextTypes.DEFAULT_TYPE,
         estado: dict[str, Any], aviso: Optional[str] = None) -> None:

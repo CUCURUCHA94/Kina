@@ -1,9 +1,14 @@
 """Acciones inline para revisar pendientes."""
 
+## -- ## -- ## -- ## --| IMPORT |-- ## -- ## -- ## -- ##
+#--| Librerias Python
 import asyncio
+import logging
 from typing import Any
+#--| Terceros
 from telegram import InlineKeyboardMarkup, InlineKeyboardButton, Update
 from telegram.ext import ContextTypes
+#--| Mis imports
 from config.settings import settings
 from src.database.catalogo import fusionar_categorias, fusionar_productos
 from src.database.transacciones import recalcular_lineas_alias
@@ -14,9 +19,6 @@ from src.servicios.revision import (
     actualizar_unidad_producto,
     obtener_detalle_pendiente,
     actualizar_categoria_producto,
-)
-from src.bot.handlers.common import (
-    logger,
 )
 from src.bot.handlers.tickets import (
     _conteos_producto,
@@ -40,9 +42,18 @@ from src.bot.handlers.pendientes_listas import (
     _obtener_pendientes_pagina,
     abrir_pendientes,
 )
+from src.utils.logger import logger_personalizado
 
 
+#----| Logger personalizado
+logger: logging.Logger = logger_personalizado(
+    'bot-pendientes-callbacks',
+    'pendientes_callbacks.log',
+)
 
+
+## -- ## -- ## -- ## --| FUNCIONES AUXILIARES |-- ## -- ## -- ## -- ##
+#----| Reasignar un alias y recalcular sus líneas
 def _reasignar_alias_y_recalcular(
         id_alias: int, id_producto: int) -> dict[str, Any]:
     resultado = reasignar_alias(id_alias, id_producto)
@@ -50,6 +61,8 @@ def _reasignar_alias_y_recalcular(
     return resultado
 
 
+## -- ## -- ## -- ## --| FUNCIONES |-- ## -- ## -- ## -- ##
+#----| Gestionar callbacks de pendientes
 async def manejar_callback_pendientes(
         update: Update,
         context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -64,7 +77,7 @@ async def manejar_callback_pendientes(
 
     user_data = _obtener_user_data(context)
     dato: str = query.data or ''
-    # Estos flujos comparten el callback general, pero tienen estados propios.
+    #Así los flujos reutilizan este callback, pero mantienen estados propios.
     if dato.startswith('sm:'):
         try:
             await _manejar_callback_sin_medida(
@@ -202,7 +215,7 @@ async def manejar_callback_pendientes(
             botones = [
                 [InlineKeyboardButton(
                     str(categoria['nombre']),
-                    callback_data=f"cat:{categoria['id_categoria']}",
+                    callback_data='cat:' + str(categoria['id_categoria']),
                 )]
                 for categoria in categorias
             ]
@@ -222,8 +235,13 @@ async def manejar_callback_pendientes(
             return
         if dato == 'd:merge':
             detalle = await asyncio.to_thread(obtener_detalle_pendiente, 'producto', int(estado['id_item']))
+            if detalle is None:
+                logger.warning(
+                    '[BOT] No se encontró el producto seleccionado para fusionar',
+                )
+                return
             similares = await asyncio.to_thread(listar_productos_similares, str(detalle['nombre_estandar']), 8)
-            botones = [[InlineKeyboardButton(str(p['nombre_estandar']), callback_data=f"mergeprod:{p['id_producto']}")]
+            botones = [[InlineKeyboardButton(str(p['nombre_estandar']), callback_data='mergeprod:' + str(p['id_producto']))]
                        for p in similares if int(p['id_producto']) != int(estado['id_item'])]
             botones.extend([[InlineKeyboardButton('Escribir otro', callback_data='mergeprod:other')],
                             [InlineKeyboardButton('‹ Volver', callback_data='d:back')]])
@@ -232,7 +250,7 @@ async def manejar_callback_pendientes(
             return
         if dato == 'cat:merge':
             categorias = await asyncio.to_thread(listar_categorias)
-            botones = [[InlineKeyboardButton(str(c['nombre']), callback_data=f"catorigin:{c['id_categoria']}")]
+            botones = [[InlineKeyboardButton(str(c['nombre']), callback_data='catorigin:' + str(c['id_categoria']))]
                        for c in categorias]
             botones.append([InlineKeyboardButton('‹ Volver', callback_data='d:back')])
             estado['stage'] = 'merge_category_origin'
@@ -241,7 +259,7 @@ async def manejar_callback_pendientes(
         if dato.startswith('catorigin:'):
             origen_id = int(dato.split(':')[1])
             categorias = await asyncio.to_thread(listar_categorias)
-            botones = [[InlineKeyboardButton(str(c['nombre']), callback_data=f"catmerge:{origen_id}:{c['id_categoria']}")]
+            botones = [[InlineKeyboardButton(str(c['nombre']), callback_data='catmerge:' + str(origen_id) + ':' + str(c['id_categoria']))]
                        for c in categorias if int(c['id_categoria']) != origen_id]
             botones.append([InlineKeyboardButton('‹ Volver', callback_data='cat:merge')])
             estado['merge_origen'] = origen_id
@@ -259,8 +277,17 @@ async def manejar_callback_pendientes(
             estado.update({'merge_destino': destino, 'stage': 'merge_product_confirm'})
             origen = await asyncio.to_thread(obtener_detalle_pendiente, 'producto', int(estado['id_item']))
             destino_detalle = await asyncio.to_thread(obtener_detalle_pendiente, 'producto', destino)
+            if origen is None or destino_detalle is None:
+                raise LookupError(
+                    'No se encontró uno de los productos seleccionados',
+                )
+            nombre_origen = origen['nombre_estandar']
+            nombre_destino = destino_detalle['nombre_estandar']
+            lineas = conteos['lineas']
+            alias = conteos['alias']
             await _editar_mensaje_seguro(query,
-                f"{origen['nombre_estandar']} pasará a ser {destino_detalle['nombre_estandar']} (se moverán {conteos['lineas']} líneas y {conteos['alias']} alias)",
+                f'{nombre_origen} pasará a ser {nombre_destino} '
+                f'(se moverán {lineas} líneas y {alias} alias)',
                 InlineKeyboardMarkup([[InlineKeyboardButton('✅ Sí, fusionar', callback_data='mergeprod:yes')], [InlineKeyboardButton('‹ Cancelar', callback_data='d:back')]]))
             return
         if dato == 'mergeprod:yes' and estado.get('stage') == 'merge_product_confirm':
@@ -274,8 +301,12 @@ async def manejar_callback_pendientes(
             categorias = await asyncio.to_thread(listar_categorias)
             origen = next(c for c in categorias if int(c['id_categoria']) == origen_id)
             destino_cat = next(c for c in categorias if int(c['id_categoria']) == destino)
+            nombre_origen = origen['nombre']
+            nombre_destino = destino_cat['nombre']
             estado.update({'merge_origen': origen_id, 'merge_destino': destino, 'stage': 'merge_category_confirm'})
-            await _editar_mensaje_seguro(query, f"{origen['nombre']} pasará a ser {destino_cat['nombre']}.",
+            await _editar_mensaje_seguro(
+                query,
+                f'{nombre_origen} pasará a ser {nombre_destino}.',
                 InlineKeyboardMarkup([[InlineKeyboardButton('✅ Sí, fusionar', callback_data='catmerge:yes')], [InlineKeyboardButton('‹ Cancelar', callback_data='d:back')]]))
             return
         if dato == 'catmerge:yes' and estado.get('stage') == 'merge_category_confirm':
@@ -316,7 +347,7 @@ async def manejar_callback_pendientes(
             botones = [
                 [InlineKeyboardButton(
                     str(producto['nombre_estandar']),
-                    callback_data=f"prod:{producto['id_producto']}",
+                    callback_data=                    'prod:' + str(producto['id_producto']),
                 )]
                 for producto in similares
             ]
@@ -361,7 +392,7 @@ async def manejar_callback_pendientes(
             categorias = await asyncio.to_thread(listar_categorias)
             botones = [[InlineKeyboardButton(
                 str(categoria['nombre']),
-                callback_data=f"cat:rename:{categoria['id_categoria']}",
+                callback_data='cat:rename:' + str(categoria['id_categoria']),
             )] for categoria in categorias]
             botones.append([InlineKeyboardButton(
                 '‹ Volver', callback_data='d:back',

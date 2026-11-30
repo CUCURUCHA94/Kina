@@ -17,6 +17,16 @@ from src.bot.menu_handlers.estadisticas import (
     _ejecutar_informe,
     _mostrar_periodos,
 )
+from src.bot.handlers.pendientes_listas import (
+    _mostrar_detalle_pendiente,
+    _mostrar_lista_sin_medida,
+    abrir_pendientes,
+)
+from src.bot.handlers.tickets import (
+    _clasificar_y_resumir,
+    _texto_tickets_revisar,
+    reintentar_pendientes_job,
+)
 
 
 
@@ -40,8 +50,6 @@ async def cmd_reintentar(
             or update.effective_user.id != settings.TELEGRAM_USER_ID
             or update.message is None):
         return
-    from src.bot.handler import reintentar_pendientes_job
-
     await reintentar_pendientes_job(context)
     await update.message.reply_text('Reintento de tickets pendientes ejecutado.')
 
@@ -84,26 +92,22 @@ async def manejar_callback_menu(
             ]))
             return
         if dato == 'm:products':
-            if context.user_data is not None and query.message is not None:
+            if context.user_data is not None and mensaje is not None:
                 context.user_data['menu_productos'] = {
                     'expira_en': time.time() + CADUCIDAD_MENU_SEGUNDOS,
-                    'chat_id': query.message.chat_id,
-                    'message_id': query.message.message_id,
+                    'chat_id': mensaje.chat_id,
+                    'message_id': mensaje.message_id,
                 }
             await _editar(query, 'Escribe parte del nombre del producto a editar:',
                           _teclado_volver_menu([]))
             return
         if dato.startswith('m:product:'):
             id_producto = int(dato.split(':')[2])
-            from src.bot.handler import _mostrar_detalle_pendiente
-
             await _mostrar_detalle_pendiente(
                 query, context, 'producto', id_producto, 0,
             )
             return
         if dato == 'm:sin_medida':
-            from src.bot.handler import _mostrar_lista_sin_medida
-
             await _mostrar_lista_sin_medida(query, context, 0)
             return
         if dato.startswith('m:verify:'):
@@ -111,34 +115,30 @@ async def manejar_callback_menu(
             if tipo not in ('alias', 'producto'):
                 await _editar(query, 'Opción no disponible.', _teclado_principal())
                 return
-            from src.bot.handler import abrir_pendientes
-
             await abrir_pendientes(query, tipo, 0)
             return
         if dato == 'm:price':
-            if context.user_data is not None and query.message is not None:
+            if context.user_data is not None and mensaje is not None:
                 context.user_data.pop('menu_productos', None)
                 context.user_data['menu_precio'] = {
                     'expira_en': time.time() + CADUCIDAD_MENU_SEGUNDOS,
-                    'chat_id': query.message.chat_id,
-                    'message_id': query.message.message_id,
+                    'chat_id': mensaje.chat_id,
+                    'message_id': mensaje.message_id,
                 }
             await _editar(query, 'Escribe el nombre del producto para consultar su precio:',
                             _teclado_volver_menu([]))
             return
         if dato == 'm:classify':
-            from src.bot.handler import _clasificar_y_resumir
-
             texto = await _clasificar_y_resumir()
             await _editar(query, texto, _teclado_volver_menu([]))
             return
         if dato == 'm:review':
-            from src.bot.handler import _texto_tickets_revisar
-
             texto = await _texto_tickets_revisar()
             await _editar(query, texto, _teclado_volver_menu([]))
             return
         if dato == 'm:help':
+            from src.bot.menu import TEXTO_AYUDA
+
             await _editar(query, TEXTO_AYUDA, _teclado_volver_menu([]))
             return
         if dato in ('m:expense', 'm:category', 'm:store'):
@@ -149,11 +149,11 @@ async def manejar_callback_menu(
             await _ejecutar_informe(query, informe, int(periodo))
             return
         if dato == 'm:compra':
-            if context.user_data is not None and query.message is not None:
+            if context.user_data is not None and mensaje is not None:
                 context.user_data['menu_compra'] = {
                     'expira_en': time.time() + CADUCIDAD_MENU_SEGUNDOS,
-                    'chat_id': query.message.chat_id,
-                    'message_id': query.message.message_id,
+                    'chat_id': mensaje.chat_id,
+                    'message_id': mensaje.message_id,
                 }
             await _editar(query, 'Escribe los detalles de la compra:', _teclado_volver_menu([]))
             return

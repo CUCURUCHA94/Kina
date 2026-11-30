@@ -223,7 +223,7 @@ def _texto_detalle_pendiente(
     unidad: str = str(detalle.get('unidad_base') or 'Sin unidad')
     if detalle.get('alias'):
         modo = formato.get('formato_modo') if formato else None
-        if modo == 'fijo':
+        if formato is not None and modo == 'fijo':
             formato_texto = (
                 f"Fijo - {_formatear_cantidad(formato.get('formato_cantidad'))} "
                 f"{formato.get('formato_unidad')} por unidad"

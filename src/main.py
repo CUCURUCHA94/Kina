@@ -3,13 +3,13 @@
 ## -- ## -- ## -- ## --| IMPORT|-- ## -- ## -- ## -- ##
 #--| Librerias Python
 import logging
+from typing import Any
 #--| Terceros
-from telegram import BotCommand, Update
+from telegram import BotCommand
 from telegram.ext import (
     Application,
     CallbackQueryHandler,
     CommandHandler,
-    ContextTypes,
     MessageHandler,
     filters,
 )
@@ -28,11 +28,11 @@ from src.bot.handler import (
     cmd_revisar,
     cmd_start,
     cmd_verificado,
-    manejar_callback_pendientes,
     manejar_foto,
-    manejar_texto_producto,
     reintentar_pendientes_job,
 )
+from src.bot.handlers.pendientes_callbacks import manejar_callback_pendientes
+from src.bot.handlers.pendientes_texto import manejar_texto_producto
 from src.bot.menu import (
     cmd_menu,
     cmd_reintentar,
@@ -46,8 +46,8 @@ logger: logging.Logger = logger_personalizado('bot', 'bot.log')
 
 
 async def manejar_error(
-        update: Update | None,
-        context: ContextTypes.DEFAULT_TYPE) -> None:
+        update: Any,
+        context: Any) -> None:
     """Registra errores no controlados y avisa al usuario autorizado."""
     try:
         logger.exception(

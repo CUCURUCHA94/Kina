@@ -5,6 +5,8 @@ from typing import Any
 from unittest.mock import AsyncMock, patch
 
 from src.bot import menu
+from config.settings import settings
+from src.bot.menu_handlers import acciones, texto
 
 
 def ejecutar(coro: Any) -> Any:
@@ -23,7 +25,7 @@ def update_callback(
         answer=AsyncMock(),
         edit_message_text=AsyncMock(),
     )
-    user = (menu.settings.TELEGRAM_USER_ID if user_id is None else user_id)
+    user = settings.TELEGRAM_USER_ID if user_id is None else user_id
     return fake(
         callback_query=query,
         effective_user=fake(id=user),
@@ -33,13 +35,13 @@ def update_callback(
 def test_menu_principal_solo_se_muestra_al_usuario_autorizado():
     mensaje = fake(reply_text=AsyncMock())
     update = fake(
-        effective_user=fake(id=menu.settings.TELEGRAM_USER_ID),
+        effective_user=fake(id=settings.TELEGRAM_USER_ID),
         message=mensaje,
     )
     ejecutar(menu.cmd_menu(update, fake()))
     texto = mensaje.reply_text.await_args.args[0]
     kwargs = mensaje.reply_text.await_args.kwargs
-    assert texto.startswith('Men') and texto.endswith('principal:')
+    assert texto == 'Menú principal:'
     botones = kwargs['reply_markup'].inline_keyboard
     assert [fila[0].callback_data for fila in botones] == [
         'm:stats', 'm:verify', 'm:classify', 'm:review', 'm:help', 'm:compra',
@@ -60,7 +62,7 @@ def test_submenu_estadisticas_incluye_opciones_y_boton_menu():
 
 def test_verificacion_abre_la_lista_con_tipo_seleccionado():
     update, query = update_callback('m:verify:alias')
-    with patch('src.bot.handler.abrir_pendientes', AsyncMock()) as abrir:
+    with patch.object(acciones, 'abrir_pendientes', AsyncMock()) as abrir:
         ejecutar(menu.manejar_callback_menu(update, fake(user_data={})))
     abrir.assert_awaited_once_with(query, 'alias', 0)
 
@@ -76,7 +78,7 @@ def test_estadisticas_muestra_periodos_y_volver_al_submenu():
 
 def test_clasificar_reutiliza_el_resumen_del_comando():
     update, query = update_callback('m:classify')
-    with patch('src.bot.handler._clasificar_y_resumir',
+    with patch.object(acciones, '_clasificar_y_resumir',
                AsyncMock(return_value='Resumen mock')) as clasificar:
         ejecutar(menu.manejar_callback_menu(update, fake(user_data={})))
     clasificar.assert_awaited_once_with()
@@ -93,10 +95,10 @@ def test_precio_del_menu_reutiliza_consulta_y_vuelve_al_menu():
         bot=fake(edit_message_text=AsyncMock()),
     )
     update = fake(
-        effective_user=fake(id=menu.settings.TELEGRAM_USER_ID),
+        effective_user=fake(id=settings.TELEGRAM_USER_ID),
         message=fake(text='Leche'),
     )
-    with patch('src.bot.handler._consultar_precio',
+    with patch.object(texto, '_consultar_precio',
                AsyncMock(return_value='Precio encontrado')) as precio:
         ejecutar(menu.manejar_texto_menu(update, context))
     precio.assert_awaited_once_with('Leche')

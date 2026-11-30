@@ -67,9 +67,15 @@ def _conteos_producto(id_producto: int) -> dict[str, int]:
     with gestionar_conexion() as conexion:
         with conexion.cursor() as cursor:
             cursor.execute('SELECT COUNT(*) FROM kina.lineas_ticket WHERE id_producto = %s;', (id_producto,))
-            lineas = int(cursor.fetchone()[0])
+            resultado_lineas = cursor.fetchone()
+            if resultado_lineas is None:
+                raise LookupError('No se pudo contar las líneas del producto')
+            lineas = int(resultado_lineas[0])
             cursor.execute('SELECT COUNT(*) FROM kina.alias_productos WHERE id_producto = %s;', (id_producto,))
-            alias = int(cursor.fetchone()[0])
+            resultado_alias = cursor.fetchone()
+            if resultado_alias is None:
+                raise LookupError('No se pudo contar los alias del producto')
+            alias = int(resultado_alias[0])
             return {'lineas': lineas, 'alias': alias}
 
 

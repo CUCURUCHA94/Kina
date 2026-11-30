@@ -8,7 +8,6 @@ from telegram import Update, InlineKeyboardMarkup, InlineKeyboardButton
 from telegram.ext import ContextTypes
 from config.settings import settings
 from src.bot.formateo import formatear_borrador
-from src.bot.menu import TEXTO_AYUDA
 from src.database.catalogo import (
     obtener_formato_alias,
     ultima_medida_alias,
@@ -679,6 +678,8 @@ async def cmd_start(
     if update.message is None:
         return
     _limpiar_espera_nombre(context)
+    from src.bot.menu import TEXTO_AYUDA
+
     await update.message.reply_text(TEXTO_AYUDA)
 
 
@@ -692,6 +693,8 @@ async def cmd_ayuda(
     if update.message is None:
         return
     _limpiar_espera_nombre(context)
+    from src.bot.menu import TEXTO_AYUDA
+
     await update.message.reply_text(TEXTO_AYUDA)
 
 

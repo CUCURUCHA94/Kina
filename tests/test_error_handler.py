@@ -2,7 +2,7 @@ import asyncio
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
-from main import manejar_error
+from src.main import manejar_error
 
 
 def ejecutar(coro):
@@ -11,7 +11,7 @@ def ejecutar(coro):
 
 def test_error_handler_no_lanza_con_update_none():
     context = SimpleNamespace(error=RuntimeError('error interno'))
-    with patch('main.logger.exception'):
+    with patch('src.main.logger.exception'):
         ejecutar(manejar_error(None, context))
 
 
@@ -24,6 +24,6 @@ def test_error_handler_no_lanza_con_update_de_otro_usuario():
         error=RuntimeError('error interno'),
         bot=SimpleNamespace(send_message=AsyncMock()),
     )
-    with patch('main.logger.exception'):
+    with patch('src.main.logger.exception'):
         ejecutar(manejar_error(update, context))
     context.bot.send_message.assert_not_awaited()

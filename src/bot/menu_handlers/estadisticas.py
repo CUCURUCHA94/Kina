@@ -3,6 +3,17 @@
 from typing import Any
 import asyncio
 from telegram import Message, InlineKeyboardMarkup, InlineKeyboardButton
+from src.bot import graficos
+from src.bot.formateo import (
+    texto_gasto_mensual,
+    texto_gasto_por_categoria,
+    texto_gasto_por_establecimiento,
+)
+from src.bot.handlers.estadisticas import (
+    _datos_gasto_mensual,
+    _datos_gastos_categoria,
+    _datos_gastos_establecimiento,
+)
 from src.bot.menu_handlers.shared import (
     logger,
 )
@@ -27,20 +38,27 @@ async def _mostrar_periodos(query: Any, informe: str) -> None:
 
 
 async def _ejecutar_informe(query: Any, informe: str, meses: int) -> None:
-    from src.bot import handler
     mensaje = query.message if isinstance(query.message, Message) else None
     if informe == 'gasto':
-        filas = await handler._datos_gasto_mensual(meses)
-        texto = handler.texto_gasto_mensual(filas)
-        grafico = lambda: handler.graficos.grafico_gasto_mensual(filas)
+        filas = await _datos_gasto_mensual(meses)
+        texto = texto_gasto_mensual(filas)
+        grafico = lambda: graficos.grafico_gasto_mensual(filas)
     elif informe == 'cat':
-        filas, desde, hasta = await handler._datos_gastos_categoria(None if meses == 0 else meses)
-        texto = handler.texto_gasto_por_categoria(filas, desde, hasta)
-        grafico = lambda: handler.graficos.grafico_gasto_por_categoria(filas, desde, hasta)
+        filas, desde, hasta = await _datos_gastos_categoria(
+            None if meses == 0 else meses,
+        )
+        texto = texto_gasto_por_categoria(filas, desde, hasta)
+        grafico = lambda: graficos.grafico_gasto_por_categoria(
+            filas, desde, hasta,
+        )
     else:
-        filas, desde, hasta = await handler._datos_gastos_establecimiento(None if meses == 0 else meses)
-        texto = handler.texto_gasto_por_establecimiento(filas, desde, hasta)
-        grafico = lambda: handler.graficos.grafico_gasto_por_establecimiento(filas, desde, hasta)
+        filas, desde, hasta = await _datos_gastos_establecimiento(
+            None if meses == 0 else meses,
+        )
+        texto = texto_gasto_por_establecimiento(filas, desde, hasta)
+        grafico = lambda: graficos.grafico_gasto_por_establecimiento(
+            filas, desde, hasta,
+        )
     await _editar(query, texto, _teclado_volver_menu([]))
     try:
         imagen = await asyncio.to_thread(grafico)
