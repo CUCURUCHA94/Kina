@@ -169,7 +169,7 @@ async def manejar_callback_menu(
             if context.user_data is not None and query.message is not None:
                 context.user_data['menu_productos'] = {
                     'expira_en': time.time() + CADUCIDAD_MENU_SEGUNDOS,
-                    'chat_id': query.message.chat_id,
+                    'chat_id': query.message.chat.id,
                     'message_id': query.message.message_id,
                 }
             await _editar(query, 'Escribe parte del nombre del producto a editar:',
@@ -202,7 +202,7 @@ async def manejar_callback_menu(
                 context.user_data.pop('menu_productos', None)
                 context.user_data['menu_precio'] = {
                     'expira_en': time.time() + CADUCIDAD_MENU_SEGUNDOS,
-                    'chat_id': query.message.chat_id,
+                    'chat_id': query.message.chat.id,
                     'message_id': query.message.message_id,
                 }
             await _editar(query, 'Escribe el nombre del producto para consultar su precio:',
@@ -234,7 +234,7 @@ async def manejar_callback_menu(
             if context.user_data is not None and query.message is not None:
                 context.user_data['menu_compra'] = {
                     'expira_en': time.time() + CADUCIDAD_MENU_SEGUNDOS,
-                    'chat_id': query.message.chat_id,
+                    'chat_id': query.message.chat.id,
                     'message_id': query.message.message_id,
                 }
             await _editar(query, 'Escribe los detalles de la compra:', _teclado_volver_menu([]))

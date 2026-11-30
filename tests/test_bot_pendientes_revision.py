@@ -1,26 +1,31 @@
 import asyncio
 import time
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from src.bot import handler
 from src.bot.formateo import lista_pendientes_con_ids
 
 
-def ejecutar(coro):
+def ejecutar(coro: Any) -> Any:
     return asyncio.run(coro)
 
 
-def update_callback(dato, user_id):
-    query = SimpleNamespace(
+def fake(**atributos: Any) -> Any:
+    return SimpleNamespace(**atributos)
+
+
+def update_callback(dato: str, user_id: int) -> tuple[Any, Any]:
+    query = fake(
         data=dato,
-        message=SimpleNamespace(chat_id=1, message_id=2),
+        message=fake(chat_id=1, message_id=2),
         answer=AsyncMock(),
         edit_message_text=AsyncMock(),
     )
-    return SimpleNamespace(
+    return fake(
         callback_query=query,
-        effective_user=SimpleNamespace(id=user_id),
+        effective_user=fake(id=user_id),
     ), query
 
 
@@ -29,7 +34,7 @@ def test_volver_desde_tarjeta_regresa_a_lista_en_misma_pagina():
         'stage': 'detail', 'tipo': 'producto', 'id_item': 42,
         'pagina': 3, 'expira_en': time.time() + 300,
     }
-    context = SimpleNamespace(user_data={'pendientes_revision': estado})
+    context = fake(user_data={'pendientes_revision': estado})
     update, _query = update_callback('d:list', handler.settings.TELEGRAM_USER_ID)
     mostrar = AsyncMock()
     with patch.object(handler, '_mostrar_lista_pendientes', mostrar):
@@ -44,14 +49,16 @@ def test_callback_renombrar_producto_abre_entrada_de_texto():
         'chat_id': 1, 'message_id': 2,
         'expira_en': time.time() + 300,
     }
-    context = SimpleNamespace(user_data={'pendientes_revision': estado})
+    context = fake(user_data={'pendientes_revision': estado})
     update, query = update_callback(
         'd:rename_product', handler.settings.TELEGRAM_USER_ID,
     )
     ejecutar(handler.manejar_callback_pendientes(update, context))
     assert estado['stage'] == 'await_rename_product'
     query.edit_message_text.assert_awaited_once()
-    assert 'nuevo nombre' in query.edit_message_text.await_args.args[0].lower()
+    await_args = query.edit_message_text.await_args
+    assert await_args is not None
+    assert 'nuevo nombre' in await_args.args[0].lower()
 
 
 def test_callback_fusion_producto_escribir_otro_activa_entrada_texto():
@@ -60,13 +67,33 @@ def test_callback_fusion_producto_escribir_otro_activa_entrada_texto():
         'pagina': 0, 'chat_id': 1, 'message_id': 2,
         'expira_en': time.time() + 300,
     }
-    context = SimpleNamespace(user_data={'pendientes_revision': estado})
+    context = fake(user_data={'pendientes_revision': estado})
     update, query = update_callback(
         'mergeprod:other', handler.settings.TELEGRAM_USER_ID,
     )
     ejecutar(handler.manejar_callback_pendientes(update, context))
     assert estado['stage'] == 'await_merge_product_name'
-    assert 'nombre del producto destino' in query.edit_message_text.await_args.args[0]
+    await_args = query.edit_message_text.await_args
+    assert await_args is not None
+    assert 'nombre del producto destino' in await_args.args[0]
+
+
+def test_callback_fusion_sin_producto_registra_aviso_y_termina_sin_editar():
+    estado = {
+        'stage': 'detail', 'tipo': 'producto', 'id_item': 42,
+        'pagina': 0, 'expira_en': time.time() + 300,
+    }
+    context = fake(user_data={'pendientes_revision': estado})
+    update, query = update_callback(
+        'd:merge', handler.settings.TELEGRAM_USER_ID,
+    )
+    with (
+        patch.object(handler, 'obtener_detalle_pendiente', return_value=None),
+        patch.object(handler.logger, 'warning') as aviso,
+    ):
+        ejecutar(handler.manejar_callback_pendientes(update, context))
+    aviso.assert_called_once()
+    query.edit_message_text.assert_not_awaited()
 
 
 def test_titulo_de_lista_indica_si_son_alias_o_productos():
@@ -90,10 +117,10 @@ def test_texto_crea_categoria_y_la_asigna_al_producto():
         'category_creation_return_stage': 'category_edit',
         'expira_en': time.time() + 300,
     }
-    context = SimpleNamespace(user_data={'pendientes_revision': estado})
-    update = SimpleNamespace(
-        effective_user=SimpleNamespace(id=handler.settings.TELEGRAM_USER_ID),
-        message=SimpleNamespace(text='Despensa'),
+    context = fake(user_data={'pendientes_revision': estado})
+    update = fake(
+        effective_user=fake(id=handler.settings.TELEGRAM_USER_ID),
+        message=fake(text='Despensa'),
     )
     mostrar = AsyncMock()
     with (
@@ -114,10 +141,10 @@ def test_texto_renombra_producto_y_avisa_si_ya_existe():
         'chat_id': 1, 'message_id': 2,
         'expira_en': time.time() + 300,
     }
-    context = SimpleNamespace(user_data={'pendientes_revision': estado})
-    update = SimpleNamespace(
-        effective_user=SimpleNamespace(id=handler.settings.TELEGRAM_USER_ID),
-        message=SimpleNamespace(text='Nuevo nombre'),
+    context = fake(user_data={'pendientes_revision': estado})
+    update = fake(
+        effective_user=fake(id=handler.settings.TELEGRAM_USER_ID),
+        message=fake(text='Nuevo nombre'),
     )
     mostrar = AsyncMock()
     with (
@@ -127,4 +154,6 @@ def test_texto_renombra_producto_y_avisa_si_ya_existe():
         ejecutar(handler.manejar_texto_producto(update, context))
     renombrar.assert_called_once_with(42, 'nuevo nombre')
     mostrar.assert_awaited_once()
-    assert 'ya existe' in mostrar.await_args.args[2].lower()
+    await_args = mostrar.await_args
+    assert await_args is not None
+    assert 'ya existe' in await_args.args[2].lower()

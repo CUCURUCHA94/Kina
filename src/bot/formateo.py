@@ -2,6 +2,7 @@
 
 ## -- ## -- ## -- ## --| IMPORT|-- ## -- ## -- ## -- ##
 #--| Librerias Python
+from datetime import date, datetime
 from typing import Any, Dict, List, Tuple
 #--| Mis imports
 
@@ -275,7 +276,7 @@ def lista_lineas_sin_medida(
 def texto_tarjeta_sin_medida(fila: Dict[str, Any]) -> str:
     """Formatea el detalle de una línea pendiente de medida."""
     fecha = fila.get('fecha_ticket')
-    if hasattr(fecha, 'strftime'):
+    if isinstance(fecha, (date, datetime)):
         fecha = fecha.strftime('%Y-%m-%d %H:%M')
     return (
         f"Línea del ticket: {fila.get('nombre_original_ticket')}\n"

@@ -102,6 +102,7 @@ _tickets_aviso_agotado: set[int] = set()
 def _obtener_user_data(context: ContextTypes.DEFAULT_TYPE) -> dict[str, Any]:
     """Obtiene el diccionario user_data del contexto garantizando que no sea None."""
     if context.user_data is None:
+        logger.warning('[BOT] El contexto no contiene user_data; se usará un estado vacío')
         return {}
     return context.user_data
 
@@ -974,14 +975,22 @@ async def _texto_tickets_revisar() -> str:
     return lista_tickets_revisar(filas)
 
 
-def _conteos_producto(id_producto: int) -> dict[str, int]:
+def _conteos_producto(id_producto: int) -> Optional[dict[str, int]]:
     """Cuenta líneas y alias del producto antes de una fusión."""
     with gestionar_conexion() as conexion:
         with conexion.cursor() as cursor:
             cursor.execute('SELECT COUNT(*) FROM kina.lineas_ticket WHERE id_producto = %s;', (id_producto,))
-            lineas = int(cursor.fetchone()[0])
+            fila_lineas = cursor.fetchone()
+            if fila_lineas is None:
+                logger.warning('[BOT] No se obtuvo el conteo de líneas del producto %s', id_producto)
+                return None
+            lineas = int(fila_lineas[0])
             cursor.execute('SELECT COUNT(*) FROM kina.alias_productos WHERE id_producto = %s;', (id_producto,))
-            alias = int(cursor.fetchone()[0])
+            fila_alias = cursor.fetchone()
+            if fila_alias is None:
+                logger.warning('[BOT] No se obtuvo el conteo de alias del producto %s', id_producto)
+                return None
+            alias = int(fila_alias[0])
             return {'lineas': lineas, 'alias': alias}
 
 
@@ -1368,7 +1377,7 @@ def _texto_detalle_pendiente(
     unidad: str = str(detalle.get('unidad_base') or 'Sin unidad')
     if detalle.get('alias'):
         modo = formato.get('formato_modo') if formato else None
-        if modo == 'fijo':
+        if formato is not None and modo == 'fijo':
             formato_texto = (
                 f"Fijo - {_formatear_cantidad(formato.get('formato_cantidad'))} "
                 f"{formato.get('formato_unidad')} por unidad"
@@ -1727,6 +1736,9 @@ async def manejar_callback_pendientes(
             return
         if dato == 'd:merge':
             detalle = await asyncio.to_thread(obtener_detalle_pendiente, 'producto', int(estado['id_item']))
+            if detalle is None:
+                logger.warning('[BOT] No se encontró el producto pendiente %s', estado['id_item'])
+                return
             similares = await asyncio.to_thread(listar_productos_similares, str(detalle['nombre_estandar']), 8)
             botones = [[InlineKeyboardButton(str(p['nombre_estandar']), callback_data=f"mergeprod:{p['id_producto']}")]
                        for p in similares if int(p['id_producto']) != int(estado['id_item'])]
@@ -1761,9 +1773,14 @@ async def manejar_callback_pendientes(
         if dato.startswith('mergeprod:') and dato not in ('mergeprod:yes',):
             destino = int(dato.split(':')[1])
             conteos = await asyncio.to_thread(_conteos_producto, int(estado['id_item']))
-            estado.update({'merge_destino': destino, 'stage': 'merge_product_confirm'})
+            if conteos is None:
+                return
             origen = await asyncio.to_thread(obtener_detalle_pendiente, 'producto', int(estado['id_item']))
             destino_detalle = await asyncio.to_thread(obtener_detalle_pendiente, 'producto', destino)
+            if origen is None or destino_detalle is None:
+                logger.warning('[BOT] No se encontró un producto para confirmar la fusión')
+                return
+            estado.update({'merge_destino': destino, 'stage': 'merge_product_confirm'})
             await _editar_mensaje_seguro(query,
                 f"{origen['nombre_estandar']} pasará a ser {destino_detalle['nombre_estandar']} (se moverán {conteos['lineas']} líneas y {conteos['alias']} alias)",
                 InlineKeyboardMarkup([[InlineKeyboardButton('✅ Sí, fusionar', callback_data='mergeprod:yes')], [InlineKeyboardButton('‹ Cancelar', callback_data='d:back')]]))
@@ -2146,8 +2163,13 @@ async def manejar_texto_producto(
             await _editar_mensaje_revision(context, estado, 'No encontré otro producto con ese nombre. Escribe otro nombre:', teclado_volver)
             return
         conteos = await asyncio.to_thread(_conteos_producto, int(estado['id_item']))
+        if conteos is None:
+            return
         origen = await asyncio.to_thread(obtener_detalle_pendiente, 'producto', int(estado['id_item']))
         destino_detalle = await asyncio.to_thread(obtener_detalle_pendiente, 'producto', int(destino))
+        if origen is None or destino_detalle is None:
+            logger.warning('[BOT] No se encontró un producto para confirmar la fusión')
+            return
         estado.update({'merge_destino': int(destino), 'stage': 'merge_product_confirm'})
         await _editar_mensaje_revision(context, estado,
             f"{origen['nombre_estandar']} pasará a ser {destino_detalle['nombre_estandar']} (se moverán {conteos['lineas']} líneas y {conteos['alias']} alias)",

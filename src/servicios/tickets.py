@@ -104,7 +104,7 @@ def procesar_ticket(
         fecha_hora = datetime.combine(fecha_ticket, hora_ticket)
 
     if existe_transaccion(
-            id_establecimiento,  # type: ignore[arg-type]
+            id_establecimiento,
             fecha_hora,
             importe_total):
         logger.warning(
@@ -135,7 +135,7 @@ def procesar_ticket(
         with conexion.cursor() as cursor:
             id_transaccion = insertar_transaccion(
                 importe_total=importe_total,
-                id_establecimiento=id_establecimiento,  # type: ignore[arg-type]
+                id_establecimiento=id_establecimiento,
                 id_categoria=None,
                 tiene_ticket=True,
                 hash_ticket=hash_ticket,
