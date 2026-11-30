@@ -1,11 +1,15 @@
 """Listas, tarjetas y comandos de pendientes."""
 
+## -- ## -- ## -- ## --| IMPORT |-- ## -- ## -- ## -- ##
+#--| Librerias Python
 import asyncio
 import time
 from decimal import Decimal
 from typing import Optional, Any
+#--| Terceros
 from telegram import Update, InlineKeyboardMarkup, InlineKeyboardButton
 from telegram.ext import ContextTypes
+#--| Mis imports
 from config.settings import settings
 from src.bot.formateo import (
     lista_pendientes_con_ids,
@@ -37,6 +41,7 @@ from src.bot.handlers.common import (
 
 
 
+#----| Obtener una página de pendientes
 async def _obtener_pendientes_pagina(
         pagina: int, tipo: str = 'alias') -> tuple[list[dict[str, Any]], int, bool]:
     """Obtiene una página de una sola lista de pendientes."""
@@ -57,13 +62,16 @@ async def _obtener_pendientes_pagina(
                 if detalle is not None:
                     fila['unidad_base'] = detalle.get('unidad_base')
         inicio = pagina_actual * 10
+        #Así se consulta un elemento extra para saber si debe mostrarse "Siguiente".
         hay_siguiente: bool = len(filas) > inicio + 10
         filas_pagina: list[dict[str, Any]] = filas[inicio:inicio + 10]
         if filas_pagina or pagina_actual == 0:
             return filas_pagina, pagina_actual, hay_siguiente
+        #Así una página que quedó vacía al cambiar los datos retrocede a la última válida.
         pagina_actual -= 1
 
 
+#----| Construir el teclado de navegación de pendientes
 def _teclado_pendientes(
         filas: list[dict[str, Any]],
         pagina: int,
@@ -99,6 +107,7 @@ def _teclado_pendientes(
     return InlineKeyboardMarkup(botones)
 
 
+#----| Mostrar una página de pendientes
 async def _mostrar_lista_pendientes(
         query: Any, pagina: int, tipo: str = 'alias') -> None:
     """Edita el mensaje actual con la página solicitada."""
@@ -116,6 +125,7 @@ async def _mostrar_lista_pendientes(
     )
 
 
+#----| Obtener una página de líneas sin medida
 async def _obtener_pagina_sin_medida(
         pagina: int) -> tuple[list[dict[str, Any]], int, bool]:
     pagina = max(0, pagina)
@@ -125,10 +135,13 @@ async def _obtener_pagina_sin_medida(
         )
         pagina_filas = filas[:5]
         if pagina_filas or pagina == 0:
+            #Así el sexto registro indica si existe otra página sin cargarla completa.
             return pagina_filas, pagina, len(filas) > 5
+        #Así se evita enseñar una página vacía si se resolvieron líneas recientemente.
         pagina -= 1
 
 
+#----| Mostrar la lista de líneas sin medida
 async def _mostrar_lista_sin_medida(
         query: Any, context: ContextTypes.DEFAULT_TYPE, pagina: int = 0) -> None:
     filas, pagina_actual, hay_siguiente = await _obtener_pagina_sin_medida(pagina)
@@ -156,12 +169,14 @@ async def _mostrar_lista_sin_medida(
         query, formatear_lista_lineas_sin_medida(filas, pagina_actual),
         InlineKeyboardMarkup(botones),
     )
+    #Así el callback de volver puede recuperar la página y el flujo caduca solo.
     _obtener_user_data(context)['sin_medida_lista'] = {
         'pagina': pagina_actual,
         'expira_en': time.time() + CADUCIDAD_ESTADO_SEGUNDOS,
     }
 
 
+#----| Mostrar la tarjeta de una línea sin medida
 async def _mostrar_tarjeta_sin_medida(
         query: Any, id_linea: int, pagina: int, nota: Optional[str] = None) -> None:
     fila = await asyncio.to_thread(obtener_linea_sin_medida, id_linea)
@@ -200,6 +215,7 @@ async def _mostrar_tarjeta_sin_medida(
     )
 
 
+#----| Abrir una lista de pendientes
 async def abrir_pendientes(destino: Any, tipo: str, pagina: int = 0) -> None:
     """Abre una lista en un mensaje nuevo o edita el mensaje de un callback."""
     filas, pagina_actual, hay_siguiente = await _obtener_pendientes_pagina(
@@ -214,6 +230,7 @@ async def abrir_pendientes(destino: Any, tipo: str, pagina: int = 0) -> None:
         await destino.reply_text(texto, reply_markup=teclado)
 
 
+#----| Formatear el detalle de un pendiente
 def _texto_detalle_pendiente(
         detalle: dict[str, Any],
         formato: Optional[dict[str, Any]] = None) -> str:
@@ -247,6 +264,7 @@ def _texto_detalle_pendiente(
     )
 
 
+#----| Formatear una cantidad
 def _formatear_cantidad(valor: Any) -> str:
     """Formatea una cantidad visible con coma decimal y sin ceros finales."""
     cantidad: str = format(Decimal(str(valor)).normalize(), 'f')
@@ -255,6 +273,7 @@ def _formatear_cantidad(valor: Any) -> str:
     return cantidad.replace('.', ',')
 
 
+#----| Construir el teclado de detalle de un pendiente
 def _teclado_detalle(
         tipo: str = 'producto',
         id_item: Optional[int] = None,
@@ -290,6 +309,7 @@ def _teclado_detalle(
     return InlineKeyboardMarkup(filas)
 
 
+#----| Consultar si un producto está verificado
 def _producto_verificado(id_producto: int) -> bool:
     """Consulta si un producto está marcado como verificado."""
     with gestionar_conexion() as conexion:
@@ -302,6 +322,7 @@ def _producto_verificado(id_producto: int) -> bool:
             return bool(fila and fila[0])
 
 
+#----| Mostrar el detalle de un pendiente
 async def _mostrar_detalle_pendiente(
         query: Any,
         context: ContextTypes.DEFAULT_TYPE,
@@ -327,6 +348,7 @@ async def _mostrar_detalle_pendiente(
         if tipo == 'alias' else None
     )
     user_data = _obtener_user_data(context)
+    #Así el flujo puede volver al mensaje y a la página desde la que se abrió.
     user_data['pendientes_revision'] = {
         'stage': 'detail',
         'tipo': tipo,
@@ -344,6 +366,7 @@ async def _mostrar_detalle_pendiente(
     )
 
 
+#----| Editar el mensaje asociado a una revisión
 async def _editar_mensaje_revision(
         context: ContextTypes.DEFAULT_TYPE,
         estado: dict[str, Any],
@@ -359,6 +382,7 @@ async def _editar_mensaje_revision(
     )
 
 
+#----| Marcar una fila como verificada
 async def _marcar_fila_verificada(fila: dict[str, Any]) -> None:
     """Marca la fila y, para alias, también el producto asociado."""
     tipo: str = str(fila['tipo'])
@@ -383,6 +407,7 @@ async def _marcar_fila_verificada(fila: dict[str, Any]) -> None:
         await asyncio.to_thread(recalcular_lineas_alias, id_item)
 
 
+#----| Mostrar las listas de pendientes disponibles
 async def cmd_pendientes(
         update: Update,
         context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -410,6 +435,7 @@ async def cmd_pendientes(
         )
 
 
+#----| Marcar un pendiente como verificado
 async def cmd_verificado(
         update: Update,
         context: ContextTypes.DEFAULT_TYPE) -> None:

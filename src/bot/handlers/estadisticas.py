@@ -1,10 +1,14 @@
 """Informes de gastos y sus comandos."""
 
+## -- ## -- ## -- ## --| IMPORT |-- ## -- ## -- ## -- ##
+#--| Librerias Python
 import asyncio
 from datetime import timedelta, date
 from typing import Any, Optional
+#--| Terceros
 from telegram import Update
 from telegram.ext import ContextTypes
+#--| Mis imports
 from config.settings import settings
 from src.bot.formateo import (
     texto_gasto_mensual,
@@ -27,10 +31,12 @@ from src.bot.handlers.common import (
 
 
 
+#----| Obtener los datos del gasto mensual
 async def _datos_gasto_mensual(meses: int) -> list[dict[str, Any]]:
     return await asyncio.to_thread(gasto_por_mes, meses)
 
 
+#----| Obtener los gastos por categoría
 async def _datos_gastos_categoria(meses: Optional[int] = None) -> tuple[list[dict[str, Any]], str, str]:
     hoy = date.today()
     desde = hoy.replace(day=1) if meses is None else _fecha_hace_meses(hoy, meses)
@@ -41,6 +47,7 @@ async def _datos_gastos_categoria(meses: Optional[int] = None) -> tuple[list[dic
     return filas, desde.isoformat(), hoy.isoformat()
 
 
+#----| Obtener los gastos por establecimiento
 async def _datos_gastos_establecimiento(
         meses: Optional[int] = None) -> tuple[list[dict[str, Any]], str, str]:
     hoy = date.today()
@@ -53,6 +60,7 @@ async def _datos_gastos_establecimiento(
     return filas, desde.isoformat(), hoy.isoformat()
 
 
+#----| Calcular una fecha restando meses de calendario
 def _fecha_hace_meses(hoy: date, meses: int) -> date:
     """Resta meses de calendario y limita el día al último del mes destino."""
     indice = hoy.year * 12 + hoy.month - 1 - meses
@@ -62,6 +70,7 @@ def _fecha_hace_meses(hoy: date, meses: int) -> date:
     return date(anio, mes, min(hoy.day, ultimo))
 
 
+#----| Consultar el gasto mensual
 async def cmd_gasto(
         update: Update,
         context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -105,6 +114,7 @@ async def cmd_gasto(
         logger.exception('[BOT] Error al generar o enviar el gráfico mensual')
 
 
+#----| Consultar gastos por categoría
 async def cmd_categorias(
         update: Update,
         context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -159,6 +169,7 @@ async def cmd_categorias(
         logger.exception('[BOT] Error al generar o enviar el gráfico por categoría')
 
 
+#----| Consultar gastos por establecimiento
 async def cmd_establecimientos(
         update: Update,
         context: ContextTypes.DEFAULT_TYPE) -> None:

@@ -1,8 +1,12 @@
 """Consulta de precios desde comandos."""
 
+## -- ## -- ## -- ## --| IMPORT |-- ## -- ## -- ## -- ##
+#--| Librerias Python
 import asyncio
+#--| Terceros
 from telegram import Update
 from telegram.ext import ContextTypes
+#--| Mis imports
 from config.settings import settings
 from src.servicios.precios import responder_consulta
 from src.bot.handlers.common import (
@@ -11,6 +15,7 @@ from src.bot.handlers.common import (
 
 
 
+#----| Consultar un precio desde un comando
 async def cmd_precio(
         update: Update,
         context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -32,6 +37,7 @@ async def cmd_precio(
         await update.message.reply_text('No se pudo consultar el precio.')
 
 
+#----| Ejecutar la consulta de precio en un hilo
 async def _consultar_precio(texto: str) -> str:
     """Obtiene la respuesta que comparten /precio y el menú."""
     return await asyncio.to_thread(responder_consulta, texto)

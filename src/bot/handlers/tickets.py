@@ -1,11 +1,15 @@
 """Recepcion, clasificacion y reintento de tickets."""
 
+## -- ## -- ## -- ## --| IMPORT |-- ## -- ## -- ## -- ##
+#--| Librerias Python
 import asyncio
 import re
 from datetime import datetime
 from typing import Any
+#--| Terceros
 from telegram import Update
 from telegram.ext import ContextTypes
+#--| Mis imports
 from config.settings import settings
 from src.bot.formateo import (
     resumen_ticket,
@@ -38,11 +42,13 @@ from src.bot.handlers.compra import (
 
 
 
+#----| Clasificar pendientes y preparar el resumen
 async def _clasificar_y_resumir() -> str:
     resultado = await asyncio.to_thread(clasificar_pendientes)
     return resumen_clasificacion(resultado)
 
 
+#----| Clasificar pendientes después de procesar un ticket
 async def _clasificar_tras_ticket(bot: Any, chat_id: int) -> None:
     """Clasifica pendientes tras guardar un ticket sin bloquear otros intentos."""
     # Evita que una foto nueva lance otra clasificación mientras una sigue activa.
@@ -57,11 +63,13 @@ async def _clasificar_tras_ticket(bot: Any, chat_id: int) -> None:
         logger.exception('[BOT] Error al clasificar después de procesar ticket')
 
 
+#----| Obtener el texto de los tickets por revisar
 async def _texto_tickets_revisar() -> str:
     filas = await asyncio.to_thread(listar_transacciones_revisar)
     return lista_tickets_revisar(filas)
 
 
+#----| Contar las líneas y alias de un producto
 def _conteos_producto(id_producto: int) -> dict[str, int]:
     """Cuenta líneas y alias del producto antes de una fusión."""
     with gestionar_conexion() as conexion:
@@ -79,6 +87,7 @@ def _conteos_producto(id_producto: int) -> dict[str, int]:
             return {'lineas': lineas, 'alias': alias}
 
 
+#----| Procesar una fotografía de ticket
 async def manejar_foto(
         update: Update,
         context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -156,6 +165,7 @@ async def manejar_foto(
             )
 
 
+#----| Reintentar tickets pendientes y notificar el resultado
 async def reintentar_pendientes_job(
         context: ContextTypes.DEFAULT_TYPE) -> None:
     """Reintenta los tickets guardados y comunica el resultado a cada chat."""
@@ -221,6 +231,7 @@ async def reintentar_pendientes_job(
             )
 
 
+#----| Cancelar el estado interactivo actual
 async def cmd_cancelar(
         update: Update,
         context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -237,6 +248,7 @@ async def cmd_cancelar(
     await update.message.reply_text('Cancelado')
 
 
+#----| Clasificar las líneas pendientes
 async def cmd_clasificar(
         update: Update,
         context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -254,6 +266,7 @@ async def cmd_clasificar(
         await update.message.reply_text('No se pudieron clasificar los pendientes.')
 
 
+#----| Consultar los tickets que requieren revisión
 async def cmd_revisar(
         update: Update,
         context: ContextTypes.DEFAULT_TYPE) -> None:

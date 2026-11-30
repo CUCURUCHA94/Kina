@@ -1,8 +1,12 @@
 """Seleccion de periodos y presentacion de estadisticas."""
 
+## -- ## -- ## -- ## --| IMPORT |-- ## -- ## -- ## -- ##
+#--| Librerias Python
 from typing import Any
 import asyncio
+#--| Terceros
 from telegram import Message, InlineKeyboardMarkup, InlineKeyboardButton
+#--| Mis imports
 from src.bot import graficos
 from src.bot.formateo import (
     texto_gasto_mensual,
@@ -24,6 +28,7 @@ from src.bot.menu_handlers.shared import (
 
 
 
+#----| Mostrar los periodos de un informe
 async def _mostrar_periodos(query: Any, informe: str) -> None:
     etiqueta = {'m:expense': 'Gasto mensual', 'm:category': 'Por categoría',
                 'm:store': 'Por establecimiento'}[informe]
@@ -37,6 +42,7 @@ async def _mostrar_periodos(query: Any, informe: str) -> None:
     await _editar(query, f'{etiqueta}: selecciona el periodo', InlineKeyboardMarkup(filas))
 
 
+#----| Ejecutar un informe para el periodo seleccionado
 async def _ejecutar_informe(query: Any, informe: str, meses: int) -> None:
     mensaje = query.message if isinstance(query.message, Message) else None
     if informe == 'gasto':

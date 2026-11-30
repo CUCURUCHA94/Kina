@@ -1,5 +1,22 @@
 """Punto de registro de comandos y flujos del bot de Telegram."""
 
+__all__ = [
+    'cmd_ayuda',
+    'cmd_cancelar',
+    'cmd_categorias',
+    'cmd_clasificar',
+    'cmd_compra',
+    'cmd_establecimientos',
+    'cmd_gasto',
+    'cmd_pendientes',
+    'cmd_precio',
+    'cmd_revisar',
+    'cmd_start',
+    'cmd_verificado',
+    'manejar_foto',
+    'reintentar_pendientes_job',
+]
+
 ## -- ## -- ## -- ## --| IMPORT |-- ## -- ## -- ## -- ##
 #--| Librerias Python
 #--| Terceros

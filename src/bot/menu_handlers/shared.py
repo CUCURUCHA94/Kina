@@ -1,12 +1,17 @@
 """Teclados, edicion inline y estado comun del menu."""
 
+## -- ## -- ## -- ## --| IMPORT |-- ## -- ## -- ## -- ##
+#--| Librerias Python
 import logging
 from typing import Any
+#--| Terceros
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup
+#--| Mis imports
 from src.utils.logger import logger_personalizado
 
 
 
+#----| Construir el teclado principal
 def _teclado_principal() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup([
         [InlineKeyboardButton('📊 Estadísticas', callback_data='m:stats')],
@@ -18,12 +23,14 @@ def _teclado_principal() -> InlineKeyboardMarkup:
     ])
 
 
+#----| Añadir la opción de volver al menú
 def _teclado_volver_menu(
         filas: list[list[InlineKeyboardButton]]) -> InlineKeyboardMarkup:
     filas.append([InlineKeyboardButton('‹ Menú', callback_data='m:home')])
     return InlineKeyboardMarkup(filas)
 
 
+#----| Editar el mensaje de un callback
 async def _editar(query: Any, texto: str, teclado: InlineKeyboardMarkup) -> None:
     await query.edit_message_text(texto, reply_markup=teclado)
 

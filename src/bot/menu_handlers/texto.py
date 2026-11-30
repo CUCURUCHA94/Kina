@@ -1,10 +1,14 @@
 """Entrada de texto de las acciones iniciadas desde el menu."""
 
+## -- ## -- ## -- ## --| IMPORT |-- ## -- ## -- ## -- ##
+#--| Librerias Python
 import asyncio
 import time
 from datetime import date
+#--| Terceros
 from telegram import InlineKeyboardMarkup, InlineKeyboardButton, Update
 from telegram.ext import ContextTypes
+#--| Mis imports
 from config.settings import settings
 from src.bot.handlers.common import CADUCIDAD_ESTADO_SEGUNDOS
 from src.bot.handlers.compra import _mostrar_borrador_compra
@@ -19,6 +23,7 @@ from src.bot.menu_handlers.shared import (
 
 
 
+#----| Procesar texto de una acción del menú
 async def manejar_texto_menu(
         update: Update,
         context: ContextTypes.DEFAULT_TYPE) -> None:

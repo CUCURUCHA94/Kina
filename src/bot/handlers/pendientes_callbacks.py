@@ -77,7 +77,7 @@ async def manejar_callback_pendientes(
 
     user_data = _obtener_user_data(context)
     dato: str = query.data or ''
-    #Así los flujos reutilizan este callback, pero mantienen estados propios.
+    #Así el prefijo enruta cada callback a su flujo y conserva estados separados.
     if dato.startswith('sm:'):
         try:
             await _manejar_callback_sin_medida(
@@ -116,6 +116,7 @@ async def manejar_callback_pendientes(
                 )
         return
     if dato.startswith(('d:', 'cat:', 'unit:', 'prod:')):
+        #Así solo las acciones de una tarjeta requieren una revisión activa.
         estado_actual: dict[str, Any] = user_data.get(
             'pendientes_revision', {},
         )

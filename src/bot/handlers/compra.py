@@ -1,11 +1,15 @@
 """Comandos y flujos interactivos de compra y medidas."""
 
+## -- ## -- ## -- ## --| IMPORT |-- ## -- ## -- ## -- ##
+#--| Librerias Python
 import asyncio
 import time
 from datetime import date
 from typing import Optional, Any
+#--| Terceros
 from telegram import Update, InlineKeyboardMarkup, InlineKeyboardButton
 from telegram.ext import ContextTypes
+#--| Mis imports
 from config.settings import settings
 from src.bot.formateo import formatear_borrador
 from src.database.catalogo import (
@@ -45,6 +49,7 @@ from src.bot.handlers.pendientes_listas import (
 
 
 
+#----| Obtener las líneas a las que se debe preguntar su medida
 def _lineas_a_preguntar_por_medida(
         id_transaccion: int,
         omitidas: Optional[list[int]] = None) -> list[dict[str, Any]]:
@@ -66,6 +71,7 @@ def _lineas_a_preguntar_por_medida(
     return resultado
 
 
+#----| Crear el teclado para seleccionar las medidas
 def _teclado_medidas(
         lineas: list[dict[str, Any]],
         id_transaccion: int,
@@ -109,6 +115,7 @@ def _teclado_medidas(
     return InlineKeyboardMarkup(botones)
 
 
+#----| Mostrar una página de líneas que necesitan medida
 async def _mostrar_pagina_medidas(
         destino: Any,
         id_transaccion: int,
@@ -123,6 +130,7 @@ async def _mostrar_pagina_medidas(
         id_transaccion,
         estado_pagina.get('omitidas', []),
     )
+    #Así se pagina después de filtrar omitidas para no dejar huecos en la lista.
     paginas = max(1, (len(lineas) + 4) // 5)
     pagina = max(0, min(pagina, paginas - 1))
     lineas_pagina = lineas[pagina * 5:(pagina + 1) * 5]
@@ -154,6 +162,7 @@ async def _mostrar_pagina_medidas(
     }
 
 
+#----| Preguntar por las medidas de una transacción
 async def _preguntar_medidas(
         bot: Any,
         chat_id: int,
@@ -172,6 +181,7 @@ async def _preguntar_medidas(
     )
 
 
+#----| Gestionar callbacks de compra
 async def _manejar_callback_compra(
         query: Any,
         context: ContextTypes.DEFAULT_TYPE,
@@ -184,6 +194,7 @@ async def _manejar_callback_compra(
                            show_alert=True)
         return
     if len(partes) < 3 or partes[1] != estado.get('token'):
+        #Así un botón de una vista previa anterior no modifica el borrador actual.
         await query.answer('Esta vista previa ya caducó.', show_alert=True)
         return
     await query.answer()
@@ -256,6 +267,7 @@ async def _manejar_callback_compra(
     )
 
 
+#----| Gestionar callbacks de formato
 async def _manejar_callback_formato(
         query: Any,
         context: ContextTypes.DEFAULT_TYPE,
@@ -274,6 +286,7 @@ async def _manejar_callback_formato(
                            show_alert=True)
         return
     id_alias = int(estado['id_item'])
+    #Así se rechaza una tarjeta vieja que apunta a otro alias.
     if len(partes) >= 3 and partes[2].isdigit():
         if int(partes[2]) != id_alias:
             await query.answer('Esta tarjeta ya caducó.', show_alert=True)
@@ -350,6 +363,7 @@ async def _manejar_callback_formato(
     )
 
 
+#----| Gestionar callbacks de medidas
 async def _manejar_callback_medida(
         query: Any,
         context: ContextTypes.DEFAULT_TYPE,
@@ -483,6 +497,7 @@ async def _manejar_callback_medida(
     await query.answer('Acción no disponible.', show_alert=True)
 
 
+#----| Gestionar callbacks de líneas sin medida
 async def _manejar_callback_sin_medida(
         query: Any,
         context: ContextTypes.DEFAULT_TYPE,
@@ -590,6 +605,7 @@ async def _manejar_callback_sin_medida(
     await query.answer('Acción no disponible.', show_alert=True)
 
 
+#----| Mostrar la vista previa de una compra
 async def _mostrar_borrador_compra(
         context: ContextTypes.DEFAULT_TYPE,
         estado: dict[str, Any],
@@ -639,6 +655,7 @@ async def _mostrar_borrador_compra(
     _renovar_estado(estado)
 
 
+#----| Crear el teclado de edición de compra
 def _teclado_editar_compra(token: str) -> InlineKeyboardMarkup:
     campos = (
         ('producto', 'producto'),
@@ -659,6 +676,7 @@ def _teclado_editar_compra(token: str) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(botones)
 
 
+#----| Mostrar el detalle del alias
 async def _mostrar_detalle_alias(
         query: Any,
         context: ContextTypes.DEFAULT_TYPE,
@@ -668,6 +686,7 @@ async def _mostrar_detalle_alias(
     )
 
 
+#----| Iniciar el bot
 async def cmd_start(
         update: Update,
         context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -683,6 +702,7 @@ async def cmd_start(
     await update.message.reply_text(TEXTO_AYUDA)
 
 
+#----| Mostrar la ayuda
 async def cmd_ayuda(
         update: Update,
         context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -698,6 +718,7 @@ async def cmd_ayuda(
     await update.message.reply_text(TEXTO_AYUDA)
 
 
+#----| Preparar una compra manual
 async def cmd_compra(
         update: Update,
         context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -723,6 +744,7 @@ async def cmd_compra(
             'expira_en': time.time() + CADUCIDAD_ESTADO_SEGUNDOS,
             'stage': 'preview',
         }
+        #Así el estado por usuario conserva el flujo mientras llega el callback.
         _obtener_user_data(context)['compra_manual'] = estado
         await _mostrar_borrador_compra(context, estado, True)
     except Exception:

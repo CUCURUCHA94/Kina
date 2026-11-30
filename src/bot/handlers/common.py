@@ -1,16 +1,21 @@
 """Utilidades compartidas para los flujos del bot."""
 
+## -- ## -- ## -- ## --| IMPORT |-- ## -- ## -- ## -- ##
+#--| Librerias Python
 import asyncio
 import logging
 import time
 from typing import Any, Callable, Optional
+#--| Terceros
 from telegram import InlineKeyboardMarkup, Update
 from telegram.error import BadRequest
 from telegram.ext import ContextTypes
+#--| Mis imports
 from src.utils.logger import logger_personalizado
 
 
 
+#----| Obtener los datos del usuario
 def _obtener_user_data(context: ContextTypes.DEFAULT_TYPE) -> dict[str, Any]:
     """Obtiene el diccionario user_data del contexto garantizando que no sea None."""
     if context.user_data is None:
@@ -18,6 +23,7 @@ def _obtener_user_data(context: ContextTypes.DEFAULT_TYPE) -> dict[str, Any]:
     return context.user_data
 
 
+#----| Responder en varios mensajes
 async def _responder_en_trozos(
         update: Update,
         texto: str,
@@ -48,6 +54,7 @@ async def _responder_en_trozos(
         await mensaje.reply_text(''.join(trozo_actual))
 
 
+#----| Editar un mensaje evitando errores por contenido idéntico
 async def _editar_mensaje_seguro(
         destino: Any,
         texto: str,
@@ -72,6 +79,7 @@ async def _editar_mensaje_seguro(
         raise
 
 
+#----| Limpiar el estado de espera de nombre
 def _limpiar_espera_nombre(context: ContextTypes.DEFAULT_TYPE) -> None:
     """Limpia el estado de revisión si esperaba el nombre de un producto."""
     user_data = _obtener_user_data(context)
@@ -80,6 +88,7 @@ def _limpiar_espera_nombre(context: ContextTypes.DEFAULT_TYPE) -> None:
         user_data.pop('pendientes_revision', None)
 
 
+#----| Comprobar si un estado ha caducado
 def _estado_caducado(estado: dict[str, Any]) -> bool:
     """Indica si un flujo interactivo ha superado su tiempo de vida."""
     return (
@@ -88,18 +97,24 @@ def _estado_caducado(estado: dict[str, Any]) -> bool:
     )
 
 
+#----| Renovar la caducidad de un estado
 def _renovar_estado(estado: dict[str, Any]) -> None:
     estado['expira_en'] = time.time() + CADUCIDAD_ESTADO_SEGUNDOS
 
 
+#----| Crear una función síncrona de descarga
 def _crear_descargador(
         bot: Any, loop: asyncio.AbstractEventLoop) -> Callable[[str], bytes]:
     """Adapta la descarga asíncrona de Telegram a la API síncrona del servicio."""
+    #Así se ejecuta la coroutine en el loop activo mientras el servicio corre en un hilo.
+    #----| Descargar el archivo de Telegram de forma asíncrona
     async def descargar_async(file_id: str) -> bytes:
         archivo = await bot.get_file(file_id)
         contenido = await archivo.download_as_bytearray()
         return bytes(contenido)
 
+    #Así la API síncrona espera el resultado sin bloquear el loop del bot.
+    #----| Descargar y esperar el resultado
     def descargar(file_id: str) -> bytes:
         return asyncio.run_coroutine_threadsafe(
             descargar_async(file_id), loop,

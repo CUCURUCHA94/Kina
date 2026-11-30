@@ -1,5 +1,13 @@
 """Punto de registro del menú inline del bot."""
 
+__all__ = [
+    'cmd_menu',
+    'cmd_reintentar',
+    'manejar_callback_menu',
+    'manejar_texto_menu',
+    'TEXTO_AYUDA',
+]
+
 ## -- ## -- ## -- ## --| IMPORT |-- ## -- ## -- ## -- ##
 #--| Librerias Python
 #--| Terceros

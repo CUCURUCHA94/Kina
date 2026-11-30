@@ -1,8 +1,12 @@
 """Comandos y navegacion de los submenus."""
 
+## -- ## -- ## -- ## --| IMPORT |-- ## -- ## -- ## -- ##
+#--| Librerias Python
 import time
+#--| Terceros
 from telegram import Message, InlineKeyboardButton, Update
 from telegram.ext import ContextTypes
+#--| Mis imports
 from config.settings import settings
 from src.bot.menu_handlers.shared import (
     CADUCIDAD_MENU_SEGUNDOS,
@@ -30,6 +34,7 @@ from src.bot.handlers.tickets import (
 
 
 
+#----| Mostrar el menú principal
 async def cmd_menu(
         update: Update,
         context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -42,6 +47,7 @@ async def cmd_menu(
     )
 
 
+#----| Ejecutar manualmente el reintento de tickets
 async def cmd_reintentar(
         update: Update,
         context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -54,6 +60,7 @@ async def cmd_reintentar(
     await update.message.reply_text('Reintento de tickets pendientes ejecutado.')
 
 
+#----| Gestionar los callbacks del menú
 async def manejar_callback_menu(
         update: Update,
         context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -66,6 +73,7 @@ async def manejar_callback_menu(
         return
     await query.answer()
     dato = query.data or ''
+    #Así se descartan estados de submenús anteriores al abrir otra opción.
     if context.user_data is not None and dato not in ('m:price', 'm:compra'):
         context.user_data.pop('menu_precio', None)
         context.user_data.pop('menu_productos', None)
