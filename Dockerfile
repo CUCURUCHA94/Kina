@@ -14,6 +14,7 @@ RUN pip install --no-cache-dir -r requirements.txt
 # Codigo
 COPY config/ ./config/
 COPY src/ ./src/
+COPY scripts/ ./scripts/
 COPY sql/ ./sql/
 
 # Arranque: como modulo desde la raiz del proyecto.
