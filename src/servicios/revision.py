@@ -92,6 +92,12 @@ def obtener_detalle_pendiente(
             fila = cursor.fetchone()
             if fila is None:
                 return None
+            if cursor.description is None:
+                logger.warning(
+                    '[REVISION] No se obtuvo la descripción del resultado del elemento %s',
+                    id_item,
+                )
+                return None
             columnas = [descripcion[0] for descripcion in cursor.description]
             return dict(zip(columnas, fila))
 

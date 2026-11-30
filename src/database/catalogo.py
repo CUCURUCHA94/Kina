@@ -644,6 +644,9 @@ def obtener_formato_alias(id_alias: int) -> Optional[Dict[str, Any]]:
             fila = cur.fetchone()
             if fila is None:
                 return None
+            if cur.description is None:
+                logger.warning('[CATALOGO] No se obtuvo la descripción del formato del alias %s', id_alias)
+                return None
             cols = [desc[0] for desc in cur.description]
             return dict(zip(cols, fila))
     except Exception as e:
@@ -669,6 +672,9 @@ def ultima_medida_alias(id_alias: int) -> Optional[Dict[str, Any]]:
             cur.execute(sql, (id_alias,))
             fila = cur.fetchone()
             if fila is None:
+                return None
+            if cur.description is None:
+                logger.warning('[CATALOGO] No se obtuvo la descripción de la última medida del alias %s', id_alias)
                 return None
             cols = [desc[0] for desc in cur.description]
             return dict(zip(cols, fila))

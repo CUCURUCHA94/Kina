@@ -49,7 +49,7 @@ def existe_ticket(hash_ticket: Optional[str]) -> bool:
 
 #----| Existe transacción por establecimiento, fecha e importe
 def existe_transaccion(
-        id_establecimiento: int,
+        id_establecimiento: Optional[int],
         fecha_hora: Optional[datetime],
         importe_total: float) -> bool:
     """Comprueba si ya existe una transacción con los mismos datos del ticket.
@@ -78,7 +78,7 @@ def existe_transaccion(
         raise
 
 #----| Insertar transaccion
-def insertar_transaccion(importe_total: float, id_establecimiento: int,
+def insertar_transaccion(importe_total: float, id_establecimiento: Optional[int],
                         id_categoria: Optional[int], tiene_ticket: bool,
                         hash_ticket: Optional[str], origen: str,
                         fecha_hora: Optional[datetime] = None,
