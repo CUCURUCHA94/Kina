@@ -4,10 +4,12 @@
 #--| Librerias Python
 import logging
 #--| Terceros
+from telegram import BotCommand, Update
 from telegram.ext import (
     Application,
     CallbackQueryHandler,
     CommandHandler,
+    ContextTypes,
     MessageHandler,
     filters,
 )
@@ -43,12 +45,64 @@ from src.utils.logger import logger_personalizado
 logger: logging.Logger = logger_personalizado('bot', 'bot.log')
 
 
+async def manejar_error(
+        update: Update | None,
+        context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Registra errores no controlados y avisa al usuario autorizado."""
+    try:
+        logger.exception(
+            '[BOT] Error no controlado al procesar una actualización',
+            exc_info=context.error,
+        )
+    except Exception:
+        return
+
+    try:
+        if update is None:
+            return
+        usuario = update.effective_user
+        chat = update.effective_chat
+        if (
+                usuario is None
+                or usuario.id != settings.TELEGRAM_USER_ID
+                or chat is None):
+            return
+        await context.bot.send_message(
+            chat_id=chat.id,
+            text='Ha ocurrido un error, ya está anotado',
+        )
+    except Exception:
+        try:
+            logger.exception('[BOT] No se pudo enviar el aviso de error')
+        except Exception:
+            return
+
+
+async def post_init(aplicacion: Application) -> None:
+    """Publica en Telegram los comandos visibles para el usuario."""
+    await aplicacion.bot.set_my_commands([
+        BotCommand('gasto', 'Gasto mensual (por defecto 6 meses)'),
+        BotCommand('precio', 'Consultar el precio de un producto'),
+        BotCommand('pendientes', 'Ver Alias o Productos pendientes'),
+        BotCommand('compra', 'Registrar una compra manual'),
+        BotCommand('reintentar', 'Reintentar tickets pendientes'),
+        BotCommand('cancelar', 'Cancelar una acción en curso'),
+        BotCommand('start', 'Iniciar el bot'),
+        BotCommand('ayuda', 'Mostrar esta ayuda'),
+        BotCommand('menu', 'Abrir el menú interactivo'),
+    ])
+
+
 #----| Arrancar bot
 def main() -> None:
     """Configura los manejadores e inicia la recepción de actualizaciones."""
     aplicacion: Application = (
-        Application.builder().token(settings.TELEGRAM_BOT_TOKEN).build()
+        Application.builder()
+        .token(settings.TELEGRAM_BOT_TOKEN)
+        .post_init(post_init)
+        .build()
     )
+    aplicacion.add_error_handler(manejar_error)
     aplicacion.add_handler(CommandHandler('start', cmd_start))
     aplicacion.add_handler(CommandHandler('ayuda', cmd_ayuda))
     aplicacion.add_handler(CommandHandler('menu', cmd_menu))
