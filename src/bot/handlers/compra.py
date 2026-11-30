@@ -1,0 +1,729 @@
+"""Comandos y flujos interactivos de compra y medidas."""
+
+import asyncio
+import time
+from datetime import date
+from typing import Optional, Any
+from telegram import Update, InlineKeyboardMarkup, InlineKeyboardButton
+from telegram.ext import ContextTypes
+from config.settings import settings
+from src.bot.formateo import formatear_borrador
+from src.bot.menu import TEXTO_AYUDA
+from src.database.catalogo import (
+    obtener_formato_alias,
+    ultima_medida_alias,
+    guardar_formato_alias,
+)
+from src.database.transacciones import (
+    descartar_medida_linea,
+    aplicar_medida_linea,
+    recalcular_lineas_alias,
+    listar_lineas_sin_medida,
+    obtener_linea_sin_medida,
+)
+from src.servicios.compra_manual import (
+    guardar_compra,
+    interpretar_compra,
+    resolver_borrador,
+)
+from src.bot.handlers.common import (
+    CADUCIDAD_ESTADO_SEGUNDOS,
+    logger,
+)
+from src.bot.handlers.common import (
+    _editar_mensaje_seguro,
+    _estado_caducado,
+    _limpiar_espera_nombre,
+    _obtener_user_data,
+    _renovar_estado,
+)
+from src.bot.handlers.pendientes_listas import (
+    _formatear_cantidad,
+    _mostrar_detalle_pendiente,
+    _mostrar_lista_sin_medida,
+    _mostrar_tarjeta_sin_medida,
+)
+
+
+
+def _lineas_a_preguntar_por_medida(
+        id_transaccion: int,
+        omitidas: Optional[list[int]] = None) -> list[dict[str, Any]]:
+    """Obtiene alias sin formato o variables y su última medida conocida."""
+    filas = listar_lineas_sin_medida(id_transaccion)
+    resultado: list[dict[str, Any]] = []
+    omitidas_set = set(omitidas or [])
+    for fila in filas:
+        id_alias = fila.get('id_alias')
+        if id_alias is None or int(fila['id_linea']) in omitidas_set:
+            continue
+        formato = obtener_formato_alias(int(id_alias))
+        modo = formato.get('formato_modo') if formato else None
+        if modo not in (None, 'variable'):
+            continue
+        linea = dict(fila)
+        linea['ultima_medida'] = ultima_medida_alias(int(id_alias))
+        resultado.append(linea)
+    return resultado
+
+
+def _teclado_medidas(
+        lineas: list[dict[str, Any]],
+        id_transaccion: int,
+        pagina: int,
+        total_paginas: int) -> InlineKeyboardMarkup:
+    botones: list[list[InlineKeyboardButton]] = []
+    for linea in lineas:
+        id_linea = int(linea['id_linea'])
+        ultima = linea.get('ultima_medida')
+        if ultima is not None:
+            cantidad = _formatear_cantidad(ultima['cantidad_medida'])
+            unidad = str(ultima['unidad_base'])
+            botones.append([InlineKeyboardButton(
+                f'Usar el anterior ({cantidad} {unidad})',
+                callback_data=(
+                    f'med:prev:{id_transaccion}:{id_linea}'
+                ),
+            )])
+        botones.append([
+            InlineKeyboardButton(
+                'Nuevo', callback_data=f'med:new:{id_transaccion}:{id_linea}',
+            ),
+            InlineKeyboardButton(
+                'Sin peso',
+                callback_data=f'med:none:{id_transaccion}:{id_linea}',
+            ),
+        ])
+    navegacion: list[InlineKeyboardButton] = []
+    if pagina > 0:
+        navegacion.append(InlineKeyboardButton(
+            '‹ Anterior',
+            callback_data=f'med:page:{id_transaccion}:{pagina - 1}',
+        ))
+    if pagina + 1 < total_paginas:
+        navegacion.append(InlineKeyboardButton(
+            'Siguiente ›',
+            callback_data=f'med:page:{id_transaccion}:{pagina + 1}',
+        ))
+    if navegacion:
+        botones.append(navegacion)
+    return InlineKeyboardMarkup(botones)
+
+
+async def _mostrar_pagina_medidas(
+        destino: Any,
+        id_transaccion: int,
+        pagina: int,
+        user_data: dict[str, Any],
+        mensaje_nuevo: bool = False,
+        chat_id: Optional[int] = None,
+        nota: Optional[str] = None) -> None:
+    estado_pagina = user_data.get(f'medidas:{id_transaccion}', {})
+    lineas = await asyncio.to_thread(
+        _lineas_a_preguntar_por_medida,
+        id_transaccion,
+        estado_pagina.get('omitidas', []),
+    )
+    paginas = max(1, (len(lineas) + 4) // 5)
+    pagina = max(0, min(pagina, paginas - 1))
+    lineas_pagina = lineas[pagina * 5:(pagina + 1) * 5]
+    if not lineas_pagina:
+        texto = 'No quedan líneas pendientes de medida.'
+        teclado = None
+    else:
+        texto = '\n'.join(
+            f"{indice + 1 + pagina * 5}. "
+            f"{linea.get('nombre_original_ticket') or 'Línea'} "
+            f"({linea.get('importe_linea', 0)} €)"
+            for indice, linea in enumerate(lineas_pagina)
+        )
+        if nota:
+            texto = f'{nota}\n\n{texto}'
+        teclado = _teclado_medidas(
+            lineas_pagina, id_transaccion, pagina, paginas,
+        )
+    if mensaje_nuevo:
+        await destino.send_message(
+            chat_id=chat_id, text=texto, reply_markup=teclado,
+        )
+    else:
+        await _editar_mensaje_seguro(destino, texto, teclado)
+    user_data[f'medidas:{id_transaccion}'] = {
+        'pagina': pagina,
+        'omitidas': estado_pagina.get('omitidas', []),
+        'expira_en': time.time() + CADUCIDAD_ESTADO_SEGUNDOS,
+    }
+
+
+async def _preguntar_medidas(
+        bot: Any,
+        chat_id: int,
+        id_transaccion: Optional[int],
+        context: ContextTypes.DEFAULT_TYPE) -> None:
+    if id_transaccion is None:
+        return
+    lineas = await asyncio.to_thread(
+        _lineas_a_preguntar_por_medida,
+        id_transaccion,
+    )
+    if not lineas:
+        return
+    await _mostrar_pagina_medidas(
+        bot, id_transaccion, 0, _obtener_user_data(context), True, chat_id,
+    )
+
+
+async def _manejar_callback_compra(
+        query: Any,
+        context: ContextTypes.DEFAULT_TYPE,
+        partes: list[str]) -> None:
+    user_data = _obtener_user_data(context)
+    estado: dict[str, Any] = user_data.get('compra_manual', {})
+    if _estado_caducado(estado):
+        user_data.pop('compra_manual', None)
+        await query.answer('Estado caducado. Inicia de nuevo con /compra.',
+                           show_alert=True)
+        return
+    if len(partes) < 3 or partes[1] != estado.get('token'):
+        await query.answer('Esta vista previa ya caducó.', show_alert=True)
+        return
+    await query.answer()
+    accion = partes[2]
+    if accion == 'cancel':
+        user_data.pop('compra_manual', None)
+        await _editar_mensaje_seguro(
+            context.bot, 'Compra cancelada.',
+            chat_id=estado['chat_id'], message_id=estado['message_id'],
+        )
+        return
+    if accion == 'edit' and estado.get('stage') == 'preview':
+        estado['stage'] = 'edit_menu'
+        _renovar_estado(estado)
+        await _editar_mensaje_seguro(
+            context.bot, '¿Qué campo quieres editar?',
+            _teclado_editar_compra(str(estado['token'])),
+            chat_id=estado['chat_id'], message_id=estado['message_id'],
+        )
+        return
+    if accion == 'field' and len(partes) == 4:
+        campo = partes[3]
+        if campo not in (
+                'producto', 'establecimiento', 'importe_total',
+                'cantidad', 'fecha'):
+            await _editar_mensaje_seguro(query, 'Campo no válido.')
+            return
+        estado['campo'] = campo
+        estado['stage'] = 'await_field'
+        _renovar_estado(estado)
+        await _editar_mensaje_seguro(
+            context.bot, f'Escribe el nuevo valor para {campo}:',
+            chat_id=estado['chat_id'], message_id=estado['message_id'],
+        )
+        return
+    if accion == 'preview':
+        resuelto = await asyncio.to_thread(
+            resolver_borrador, estado['borrador'],
+        )
+        if resuelto is not None:
+            estado['borrador'] = resuelto
+        estado['stage'] = 'preview'
+        await _mostrar_borrador_compra(context, estado)
+        return
+    if accion == 'save' and estado.get('stage') == 'preview':
+        try:
+            resuelto = await asyncio.to_thread(
+                resolver_borrador, estado['borrador'],
+            )
+            borrador = resuelto or estado['borrador']
+            id_transaccion = await asyncio.to_thread(guardar_compra, borrador)
+        except Exception:
+            logger.exception('[BOT] No se pudo guardar la compra manual')
+            await context.bot.send_message(
+                chat_id=estado['chat_id'],
+                text=(
+                    'No se pudo guardar la compra. La vista previa sigue '
+                    'disponible para volver a intentarlo.'
+                ),
+            )
+            return
+        user_data.pop('compra_manual', None)
+        await _editar_mensaje_seguro(
+            context.bot, f'Compra guardada (#{id_transaccion}).',
+            chat_id=estado['chat_id'], message_id=estado['message_id'],
+        )
+        return
+    await _editar_mensaje_seguro(
+        query, 'Acción no disponible en este estado.',
+    )
+
+
+async def _manejar_callback_formato(
+        query: Any,
+        context: ContextTypes.DEFAULT_TYPE,
+        partes: list[str]) -> None:
+    user_data = _obtener_user_data(context)
+    estado: dict[str, Any] = user_data.get('pendientes_revision', {})
+    if _estado_caducado(estado):
+        user_data.pop('pendientes_revision', None)
+        await query.answer(
+            'Estado caducado. Abre de nuevo /pendientes.',
+            show_alert=True,
+        )
+        return
+    if estado.get('tipo') != 'alias':
+        await query.answer('El formato solo se configura para alias.',
+                           show_alert=True)
+        return
+    id_alias = int(estado['id_item'])
+    if len(partes) >= 3 and partes[2].isdigit():
+        if int(partes[2]) != id_alias:
+            await query.answer('Esta tarjeta ya caducó.', show_alert=True)
+            return
+    await query.answer()
+    accion = partes[1] if len(partes) > 1 else ''
+    if accion == 'open':
+        estado['stage'] = 'format_mode'
+        _renovar_estado(estado)
+        await _editar_mensaje_seguro(
+            query,
+            'Selecciona el formato del alias:',
+            InlineKeyboardMarkup([
+                [
+                    InlineKeyboardButton(
+                        'Fijo', callback_data=f'fmt:mode:{id_alias}:fijo',
+                    ),
+                    InlineKeyboardButton(
+                        'Variable',
+                        callback_data=f'fmt:mode:{id_alias}:variable',
+                    ),
+                ],
+                [InlineKeyboardButton(
+                    '‹ Volver', callback_data=f'fmt:back:{id_alias}',
+                )],
+            ]),
+        )
+        return
+    if accion == 'back':
+        await _mostrar_detalle_alias(query, context, estado)
+        return
+    if accion == 'mode' and len(partes) == 4:
+        if estado.get('stage') != 'format_mode':
+            return
+        modo = partes[3]
+        if modo == 'variable':
+            guardado = await asyncio.to_thread(
+                guardar_formato_alias, id_alias, 'variable',
+            )
+            if not guardado:
+                raise RuntimeError('No se pudo guardar el formato variable')
+            await _mostrar_detalle_alias(query, context, estado)
+            return
+        if modo == 'fijo':
+            estado['stage'] = 'await_format_quantity'
+            _renovar_estado(estado)
+            await _editar_mensaje_seguro(
+                query,
+                'Escribe la cantidad fija del alias:',
+                InlineKeyboardMarkup([[
+                    InlineKeyboardButton(
+                        '‹ Volver', callback_data=f'fmt:back:{id_alias}',
+                    ),
+                ]]),
+            )
+            return
+    if accion == 'unit' and len(partes) == 4:
+        if estado.get('stage') != 'format_unit':
+            return
+        unidad = partes[3]
+        cantidad = estado.get('formato_cantidad')
+        if unidad not in ('kg', 'l', 'ud') or cantidad is None:
+            raise ValueError('Unidad o cantidad de formato no válida')
+        guardado = await asyncio.to_thread(
+            guardar_formato_alias, id_alias, 'fijo', cantidad, unidad,
+        )
+        if not guardado:
+            raise RuntimeError('No se pudo guardar el formato fijo')
+        await asyncio.to_thread(recalcular_lineas_alias, id_alias)
+        await _mostrar_detalle_alias(query, context, estado)
+        return
+    await _editar_mensaje_seguro(
+        query, 'Acción no disponible en este estado.',
+    )
+
+
+async def _manejar_callback_medida(
+        query: Any,
+        context: ContextTypes.DEFAULT_TYPE,
+        partes: list[str]) -> None:
+    user_data = _obtener_user_data(context)
+    if len(partes) > 2 and partes[1] == 'page':
+        id_transaccion, pagina = int(partes[2]), int(partes[3])
+        estado_pagina = user_data.get(f'medidas:{id_transaccion}', {})
+        if _estado_caducado(estado_pagina):
+            user_data.pop(f'medidas:{id_transaccion}', None)
+            await query.answer(
+                'Esta lista caducó. Procesa de nuevo el ticket.',
+                show_alert=True,
+            )
+            return
+        await query.answer()
+        await _mostrar_pagina_medidas(
+            query, id_transaccion, pagina, user_data,
+        )
+        return
+    if len(partes) >= 4 and partes[1] == 'unit':
+        id_transaccion = int(partes[2])
+        id_linea = int(partes[3])
+        estado = user_data.get('medida_actual', {})
+        if (_estado_caducado(estado)
+                or estado.get('id_linea') != id_linea
+                or estado.get('id_transaccion') != id_transaccion
+                or estado.get('stage') != 'await_unit'):
+            user_data.pop('medida_actual', None)
+            await query.answer('Estado caducado. Solicita la medida de nuevo.',
+                               show_alert=True)
+            return
+        unidad = partes[4] if len(partes) == 5 else ''
+        if unidad not in ('kg', 'l', 'ud'):
+            await query.answer('Unidad no válida.', show_alert=True)
+            return
+        await query.answer()
+        aplicada = await asyncio.to_thread(
+            aplicar_medida_linea,
+            id_linea,
+            float(estado['cantidad']),
+            unidad,
+        )
+        user_data.pop('medida_actual', None)
+        await _mostrar_pagina_medidas(
+            query,
+            id_transaccion,
+            int(estado.get('pagina', 0)),
+            user_data,
+            nota=(
+                'Medida guardada.'
+                if aplicada else 'No se pudo aplicar esa unidad a la línea.'
+            ),
+        )
+        return
+    if len(partes) != 4:
+        await query.answer('Acción de medida no válida.', show_alert=True)
+        return
+    accion, id_transaccion, id_linea = (
+        partes[1], int(partes[2]), int(partes[3]),
+    )
+    estado_pagina = user_data.get(f'medidas:{id_transaccion}', {})
+    if _estado_caducado(estado_pagina):
+        user_data.pop(f'medidas:{id_transaccion}', None)
+        await query.answer('Esta lista caducó.', show_alert=True)
+        return
+    lineas = await asyncio.to_thread(
+        _lineas_a_preguntar_por_medida,
+        id_transaccion,
+        estado_pagina.get('omitidas', []),
+    )
+    linea = next(
+        (fila for fila in lineas if int(fila['id_linea']) == id_linea),
+        None,
+    )
+    if linea is None:
+        await query.answer('La línea ya no está pendiente.', show_alert=True)
+        return
+    if accion == 'new':
+        estado = {
+            'id_transaccion': id_transaccion,
+            'id_linea': id_linea,
+            'pagina': int(estado_pagina.get('pagina', 0)),
+            'stage': 'await_quantity',
+            'expira_en': time.time() + CADUCIDAD_ESTADO_SEGUNDOS,
+            'chat_id': query.message.chat_id,
+            'message_id': query.message.message_id,
+        }
+        user_data['medida_actual'] = estado
+        await query.answer()
+        await _editar_mensaje_seguro(
+            query, 'Escribe el peso o cantidad de la línea:',
+        )
+        return
+    if accion == 'prev':
+        ultima = linea.get('ultima_medida')
+        if ultima is None:
+            await query.answer('No hay una medida anterior.', show_alert=True)
+            return
+        aplicada = await asyncio.to_thread(
+            aplicar_medida_linea,
+            id_linea,
+            float(ultima['cantidad_medida']),
+            str(ultima['unidad_base']),
+        )
+        await query.answer()
+        await _mostrar_pagina_medidas(
+            query,
+            id_transaccion,
+            int(estado_pagina.get('pagina', 0)),
+            user_data,
+            nota=(
+                'Medida anterior guardada.'
+                if aplicada else 'No se pudo aplicar la medida anterior.'
+            ),
+        )
+        return
+    if accion == 'none':
+        omitidas = list(estado_pagina.get('omitidas', []))
+        omitidas.append(id_linea)
+        estado_pagina['omitidas'] = omitidas
+        await query.answer()
+        await _mostrar_pagina_medidas(
+            query,
+            id_transaccion,
+            int(estado_pagina.get('pagina', 0)),
+            user_data,
+            nota='Se deja la línea sin peso.',
+        )
+        return
+    await query.answer('Acción no disponible.', show_alert=True)
+
+
+async def _manejar_callback_sin_medida(
+        query: Any,
+        context: ContextTypes.DEFAULT_TYPE,
+        partes: list[str]) -> None:
+    user_data = _obtener_user_data(context)
+    if len(partes) == 3 and partes[1] == 'list':
+        await query.answer()
+        await _mostrar_lista_sin_medida(query, context, int(partes[2]))
+        return
+    if len(partes) < 3:
+        await query.answer('Acción de medida no válida.', show_alert=True)
+        return
+    accion, id_linea = partes[1], int(partes[2])
+    pagina_estado = user_data.get('sin_medida_lista', {})
+    if pagina_estado and _estado_caducado(pagina_estado):
+        user_data.pop('sin_medida_lista', None)
+        pagina = 0
+    else:
+        pagina = int(pagina_estado.get('pagina', 0))
+    if accion == 'line':
+        await query.answer()
+        await _mostrar_tarjeta_sin_medida(query, id_linea, pagina)
+        return
+    if accion == 'new':
+        fila = await asyncio.to_thread(obtener_linea_sin_medida, id_linea)
+        if fila is None:
+            await query.answer('La línea ya no está pendiente.', show_alert=True)
+            return
+        user_data['medida_actual'] = {
+            'id_linea': id_linea,
+            'pagina': pagina,
+            'stage': 'await_quantity',
+            'origen': 'sin_medida',
+            'chat_id': query.message.chat_id,
+            'message_id': query.message.message_id,
+            'expira_en': time.time() + CADUCIDAD_ESTADO_SEGUNDOS,
+        }
+        await query.answer()
+        await _editar_mensaje_seguro(
+            query, 'Escribe el peso o cantidad de la línea:',
+        )
+        return
+    if accion == 'unit':
+        estado = user_data.get('medida_actual', {})
+        if (_estado_caducado(estado)
+                or estado.get('origen') != 'sin_medida'
+                or estado.get('stage') != 'await_unit'
+                or int(estado.get('id_linea', -1)) != id_linea):
+            user_data.pop('medida_actual', None)
+            await query.answer('La entrada de medida caducó.', show_alert=True)
+            return
+        unidad = partes[3] if len(partes) == 4 else ''
+        if unidad not in ('kg', 'l', 'ud'):
+            await query.answer('Unidad no válida.', show_alert=True)
+            return
+        aplicada = await asyncio.to_thread(
+            aplicar_medida_linea, id_linea,
+            float(estado['cantidad']), unidad,
+        )
+        user_data.pop('medida_actual', None)
+        await query.answer()
+        if aplicada:
+            await _mostrar_lista_sin_medida(
+                query, context, int(estado.get('pagina', pagina)),
+            )
+        else:
+            await _mostrar_tarjeta_sin_medida(
+                query, id_linea, int(estado.get('pagina', pagina)),
+                'La unidad no coincide con la unidad base del producto.',
+            )
+        return
+    fila = await asyncio.to_thread(obtener_linea_sin_medida, id_linea)
+    if fila is None:
+        await query.answer('La línea ya no está pendiente.', show_alert=True)
+        await _mostrar_lista_sin_medida(query, context, pagina)
+        return
+    if accion == 'prev':
+        id_alias = fila.get('id_alias')
+        ultima = (
+            await asyncio.to_thread(ultima_medida_alias, int(id_alias))
+            if id_alias is not None else None
+        )
+        if ultima is None:
+            await query.answer('No hay una medida anterior.', show_alert=True)
+            await _mostrar_tarjeta_sin_medida(query, id_linea, pagina)
+            return
+        aplicada = await asyncio.to_thread(
+            aplicar_medida_linea, id_linea,
+            float(ultima['cantidad_medida']), str(ultima['unidad_base']),
+        )
+        await query.answer()
+        if aplicada:
+            await _mostrar_lista_sin_medida(query, context, pagina)
+        else:
+            await _mostrar_tarjeta_sin_medida(
+                query, id_linea, pagina,
+                'La medida anterior usa una unidad distinta de la base.',
+            )
+        return
+    if accion == 'skip':
+        await asyncio.to_thread(descartar_medida_linea, id_linea)
+        await query.answer()
+        await _mostrar_lista_sin_medida(query, context, pagina)
+        return
+    await query.answer('Acción no disponible.', show_alert=True)
+
+
+async def _mostrar_borrador_compra(
+        context: ContextTypes.DEFAULT_TYPE,
+        estado: dict[str, Any],
+        mensaje_nuevo: bool = False) -> None:
+    borrador = estado['borrador']
+    if not mensaje_nuevo:
+        await _editar_mensaje_seguro(
+            context.bot,
+            formatear_borrador(borrador),
+            InlineKeyboardMarkup([
+                [
+                    InlineKeyboardButton(
+                        '✅ Guardar',
+                        callback_data=f"buy:{estado['token']}:save",
+                    ),
+                    InlineKeyboardButton(
+                        '✏️ Editar',
+                        callback_data=f"buy:{estado['token']}:edit",
+                    ),
+                    InlineKeyboardButton(
+                        '✖ Cancelar',
+                        callback_data=f"buy:{estado['token']}:cancel",
+                    ),
+                ],
+            ]),
+            chat_id=estado['chat_id'],
+            message_id=estado['message_id'],
+        )
+        _renovar_estado(estado)
+        return
+    mensaje = await context.bot.send_message(
+        chat_id=estado['chat_id'],
+        text=formatear_borrador(borrador),
+        reply_markup=InlineKeyboardMarkup([[
+            InlineKeyboardButton(
+                '✅ Guardar', callback_data=f"buy:{estado['token']}:save",
+            ),
+            InlineKeyboardButton(
+                '✏️ Editar', callback_data=f"buy:{estado['token']}:edit",
+            ),
+            InlineKeyboardButton(
+                '✖ Cancelar', callback_data=f"buy:{estado['token']}:cancel",
+            ),
+        ]]),
+    )
+    estado['message_id'] = mensaje.message_id
+    _renovar_estado(estado)
+
+
+def _teclado_editar_compra(token: str) -> InlineKeyboardMarkup:
+    campos = (
+        ('producto', 'producto'),
+        ('establecimiento', 'establecimiento'),
+        ('importe', 'importe_total'),
+        ('cantidad', 'cantidad'),
+        ('fecha', 'fecha'),
+    )
+    botones = [
+        [InlineKeyboardButton(
+            etiqueta, callback_data=f'buy:{token}:field:{campo}',
+        )]
+        for etiqueta, campo in campos
+    ]
+    botones.append([InlineKeyboardButton(
+        '‹ Vista previa', callback_data=f'buy:{token}:preview',
+    )])
+    return InlineKeyboardMarkup(botones)
+
+
+async def _mostrar_detalle_alias(
+        query: Any,
+        context: ContextTypes.DEFAULT_TYPE,
+        estado: dict[str, Any]) -> None:
+    await _mostrar_detalle_pendiente(
+        query, context, 'alias', int(estado['id_item']), int(estado['pagina']),
+    )
+
+
+async def cmd_start(
+        update: Update,
+        context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Envía un saludo y la lista de comandos disponibles."""
+    if (update.effective_user is None
+            or update.effective_user.id != settings.TELEGRAM_USER_ID):
+        return
+    if update.message is None:
+        return
+    _limpiar_espera_nombre(context)
+    await update.message.reply_text(TEXTO_AYUDA)
+
+
+async def cmd_ayuda(
+        update: Update,
+        context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Muestra la lista de comandos disponibles."""
+    if (update.effective_user is None
+            or update.effective_user.id != settings.TELEGRAM_USER_ID):
+        return
+    if update.message is None:
+        return
+    _limpiar_espera_nombre(context)
+    await update.message.reply_text(TEXTO_AYUDA)
+
+
+async def cmd_compra(
+        update: Update,
+        context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Interpreta una compra y muestra su borrador sin guardarlo."""
+    if (update.effective_user is None
+            or update.effective_user.id != settings.TELEGRAM_USER_ID):
+        return
+    if update.message is None:
+        return
+    texto = ' '.join(context.args or []).strip()
+    if not texto:
+        await update.message.reply_text('Uso: /compra <texto>')
+        return
+    try:
+        borrador = await asyncio.to_thread(
+            interpretar_compra, texto, date.today(),
+        )
+        resuelto = await asyncio.to_thread(resolver_borrador, borrador)
+        estado: dict[str, Any] = {
+            'borrador': resuelto or borrador,
+            'token': str(time.time_ns()),
+            'chat_id': update.message.chat_id,
+            'expira_en': time.time() + CADUCIDAD_ESTADO_SEGUNDOS,
+            'stage': 'preview',
+        }
+        _obtener_user_data(context)['compra_manual'] = estado
+        await _mostrar_borrador_compra(context, estado, True)
+    except Exception:
+        logger.exception('[BOT] Error al preparar compra manual')
+        await update.message.reply_text(
+            'No se pudo interpretar la compra. Inténtalo de nuevo.'
+        )

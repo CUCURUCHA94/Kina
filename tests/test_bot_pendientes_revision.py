@@ -4,6 +4,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from src.bot import handler
+from src.bot.handlers import pendientes_callbacks, pendientes_texto
 from src.bot.formateo import lista_pendientes_con_ids
 
 
@@ -32,7 +33,7 @@ def test_volver_desde_tarjeta_regresa_a_lista_en_misma_pagina():
     context = SimpleNamespace(user_data={'pendientes_revision': estado})
     update, _query = update_callback('d:list', handler.settings.TELEGRAM_USER_ID)
     mostrar = AsyncMock()
-    with patch.object(handler, '_mostrar_lista_pendientes', mostrar):
+    with patch.object(pendientes_callbacks, '_mostrar_lista_pendientes', mostrar):
         ejecutar(handler.manejar_callback_pendientes(update, context))
     mostrar.assert_awaited_once_with(_query, 3, 'producto')
 
@@ -97,9 +98,17 @@ def test_texto_crea_categoria_y_la_asigna_al_producto():
     )
     mostrar = AsyncMock()
     with (
-        patch.object(handler, 'crear_categoria', MagicMock(return_value=(5, True))) as crear,
-        patch.object(handler, 'actualizar_categoria_producto', MagicMock(return_value=True)) as asignar,
-        patch.object(handler, '_mostrar_detalle_por_mensaje', mostrar),
+        patch.object(
+            pendientes_texto,
+            'crear_categoria',
+            MagicMock(return_value=(5, True)),
+        ) as crear,
+        patch.object(
+            pendientes_texto,
+            'actualizar_categoria_producto',
+            MagicMock(return_value=True),
+        ) as asignar,
+        patch.object(pendientes_texto, '_mostrar_detalle_por_mensaje', mostrar),
     ):
         ejecutar(handler.manejar_texto_producto(update, context))
     crear.assert_called_once_with('Despensa')
@@ -121,8 +130,12 @@ def test_texto_renombra_producto_y_avisa_si_ya_existe():
     )
     mostrar = AsyncMock()
     with (
-        patch.object(handler, 'renombrar_producto', MagicMock(return_value='duplicado')) as renombrar,
-        patch.object(handler, '_mostrar_detalle_por_mensaje', mostrar),
+        patch.object(
+            pendientes_texto,
+            'renombrar_producto',
+            MagicMock(return_value='duplicado'),
+        ) as renombrar,
+        patch.object(pendientes_texto, '_mostrar_detalle_por_mensaje', mostrar),
     ):
         ejecutar(handler.manejar_texto_producto(update, context))
     renombrar.assert_called_once_with(42, 'nuevo nombre')
