@@ -47,6 +47,27 @@ def existe_ticket(hash_ticket: Optional[str]) -> bool:
         logger.error('[EXISTE_TICKET] --> error: %s', e)
         raise
 
+#----| Obtener id de transacción por hash
+def obtener_id_transaccion_por_hash(
+        hash_ticket: Optional[str]) -> Optional[int]:
+    """Devuelve el id_transaccion si existe un ticket con el hash dado."""
+    if not hash_ticket:
+        return None
+    sql = """
+        SELECT id_transaccion
+        FROM kina.transacciones
+        WHERE hash_ticket = %s
+        LIMIT 1;
+    """
+    try:
+        with _obtener_cursor() as cur:
+            cur.execute(sql, (hash_ticket,))
+            fila = cur.fetchone()
+            return int(fila[0]) if fila is not None else None
+    except Exception as e:
+        logger.error('[OBTENER_ID_TRANSACCION_HASH] --> error: %s', e)
+        raise
+
 #----| Existe transacción por establecimiento, fecha e importe
 def existe_transaccion(
         id_establecimiento: Optional[int],

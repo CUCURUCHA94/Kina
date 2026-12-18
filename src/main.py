@@ -39,6 +39,7 @@ from src.bot.menu import (
     manejar_callback_menu,
     manejar_texto_menu,
 )
+from src.database.tickets_pendientes import recuperar_procesando
 from src.utils.logger import logger_personalizado
 
 #----| Logger personalizado
@@ -144,6 +145,12 @@ def main() -> None:
     if aplicacion.job_queue is None:
         raise RuntimeError(
             'JobQueue no disponible; instala python-telegram-bot[job-queue].'
+        )
+    recuperados = recuperar_procesando()
+    if recuperados:
+        logger.info(
+            '[BOT] --> tickets recuperados a pendiente: %s',
+            recuperados,
         )
     aplicacion.job_queue.run_repeating(
         reintentar_pendientes_job,

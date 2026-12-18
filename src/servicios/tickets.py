@@ -9,10 +9,10 @@ from typing import Any, Dict, List, Optional, Tuple
 from src.database.conexdb import gestionar_conexion
 from src.database.establecimientos import insertar_establecimiento
 from src.database.transacciones import (
-    existe_ticket,
     existe_transaccion,
     insertar_linea,
     insertar_transaccion,
+    obtener_id_transaccion_por_hash,
 )
 from src.database.catalogo import buscar_producto_por_alias
 from src.ia.extraccion import extraer_ticket
@@ -47,12 +47,18 @@ def procesar_ticket(
     """
     #Paso 1: comprobar duplicado por hash sha256 antes de extraer
     hash_ticket: str = hashlib.sha256(imagen_base64.encode('utf-8')).hexdigest()
-    if existe_ticket(hash_ticket):
+    id_transaccion_existente: Optional[int] = obtener_id_transaccion_por_hash(
+        hash_ticket,
+    )
+    if id_transaccion_existente is not None:
         logger.warning(
-            '[TICKETS] --> ticket duplicado detectado: %s', hash_ticket,
+            '[TICKETS] --> ticket duplicado detectado: %s (id=%s)',
+            hash_ticket,
+            id_transaccion_existente,
         )
         return {
             'duplicado': True,
+            'id_transaccion': id_transaccion_existente,
             'aviso': 'Este ticket ya fue procesado anteriormente.',
         }
 

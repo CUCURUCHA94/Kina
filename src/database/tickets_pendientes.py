@@ -84,6 +84,24 @@ def marcar_error(id_pendiente: int, error: str) -> None:
     )
 
 
+#----| Recuperar tickets en procesando al arrancar
+def recuperar_procesando() -> int:
+    """Devuelve a pendiente los tickets que quedaron en procesando."""
+    sql = """
+        UPDATE kina.Tickets_Pendientes
+        SET estado = 'pendiente'
+        WHERE estado = 'procesando';
+    """
+    try:
+        with gestionar_conexion() as conexion:
+            with conexion.cursor() as cursor:
+                cursor.execute(sql)
+                return cursor.rowcount
+    except Exception as error:
+        logger.error('[RECUPERAR_PROCESANDO] --> error: %s', error)
+        raise
+
+
 def listar_reintentables(max_intentos: int = 12) -> List[Dict[str, Any]]:
     """Lista tickets pendientes o fallidos que aún pueden reintentarse."""
     sql = """
