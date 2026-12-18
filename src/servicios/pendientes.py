@@ -6,7 +6,7 @@ from typing import Dict, List, Optional, Any
 #--| Mis imports
 from src.database.conexdb import gestionar_conexion
 from src.database.catalogo import (
-    insertar_categoria,
+    crear_categoria,
     insertar_producto,
     insertar_alias,
     listar_categorias,
@@ -62,7 +62,11 @@ def resolver_linea(
         raise ValueError(f'Unidad base no válida: {unidad_base}')
 
     #Paso 2: crear o recuperar categoría y producto
-    id_categoria: Optional[int] = insertar_categoria(nombre_categoria)
+    id_categoria: Optional[int] = (
+        crear_categoria(nombre_categoria)[0]
+        if nombre_categoria and nombre_categoria.strip()
+        else None
+    )
     #Reutilizar producto existente si el nombre ya existe
     nombre_limpio: str = nombre_producto.strip().lower()
     id_producto: Optional[int] = buscar_producto_por_nombre(nombre_limpio)

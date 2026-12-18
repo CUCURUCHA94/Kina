@@ -9,11 +9,12 @@ from contextlib import contextmanager
 from src.database.conexdb import gestionar_conexion
 from src.servicios.normalizacion import normalizar_texto
 from src.utils.logger import logger_personalizado
-
 #----| Logger personalizado
 logger: logging.Logger = logger_personalizado('sv-catalogo', 'catalogo.log')
 
+
 ## -- ## -- ## -- ## --| HELPERS|-- ## -- ## -- ## -- ##
+
 #----| Helper: obtener cursor
 @contextmanager
 def _obtener_cursor(cursor: Optional[Any] = None):
@@ -28,39 +29,9 @@ def _obtener_cursor(cursor: Optional[Any] = None):
                 yield cur
 
 
-## -- ## -- ## -- ## --| FUNCIONES|-- ## -- ## -- ## -- ##
-#----| Insertar categoría
-def insertar_categoria(nombre_categoria: str) -> Optional[int]:
-    """Inserta o actualiza una categoría y devuelve su id.
+## -- ## -- ## -- ## --| CATEGORIAS|-- ## -- ## -- ## -- ##
 
-    Args:
-        nombre_categoria: Nombre descriptivo de la categoría.
-    Returns:
-        int|None: Id de la categoría o None si falla.
-    """
-    if not nombre_categoria:
-        logger.warning('[CATALOGO] --> Categoría nula o vacía')
-        return None
-    sql = """
-        INSERT INTO kina.Categorias (nombre)
-        VALUES (%s)
-        ON CONFLICT (nombre) DO UPDATE SET nombre = EXCLUDED.nombre
-        RETURNING id_categoria;
-    """
-    try:
-        with gestionar_conexion() as conexion:
-            with conexion.cursor() as cursor:
-                cursor.execute(sql, (nombre_categoria, ))
-                fila = cursor.fetchone()
-                if fila is None:
-                    logger.error('[CATALOGO] --> ID de categoría no devuelto')
-                    raise RuntimeError('Fallo al obtener id categoría')
-                return fila[0]
-    except Exception as e:
-        logger.error('[CATALOGO] --> Error al insertar categoría: %s', e)
-        raise
-
-
+#----| Crear categoría
 def crear_categoria(nombre: str) -> Tuple[int, bool]:
     """Crea una categoría normalizada o devuelve la existente (sin distinguir mayúsculas)."""
     nombre_limpio = nombre.strip().lower()
@@ -90,6 +61,7 @@ def crear_categoria(nombre: str) -> Tuple[int, bool]:
         raise
 
 
+#----| Renombrar categoría
 def renombrar_categoria(id_categoria: int, nuevo_nombre: str) -> str:
     """Renombra categoría; devuelve 'ok', 'no_existe' o 'duplicada'."""
     nombre_limpio = nuevo_nombre.strip().lower()
@@ -105,7 +77,7 @@ def renombrar_categoria(id_categoria: int, nuevo_nombre: str) -> str:
                 return 'no_existe'
             cur.execute(
                 '''SELECT id_categoria FROM kina.Categorias
-                   WHERE lower(nombre) = %s AND id_categoria <> %s;''',
+                    WHERE lower(nombre) = %s AND id_categoria <> %s;''',
                 (nombre_limpio, id_categoria),
             )
             if cur.fetchone() is not None:
@@ -120,6 +92,60 @@ def renombrar_categoria(id_categoria: int, nuevo_nombre: str) -> str:
         raise
 
 
+#----| Fusionar categoría
+def fusionar_categorias(id_origen: int, id_destino: int) -> None:
+    """Mueve productos y transacciones a la categoría destino y elimina origen."""
+    if id_origen == id_destino:
+        raise ValueError('La categoría origen y destino deben ser distintas')
+    try:
+        with gestionar_conexion() as conexion:
+            with conexion.cursor() as cur:
+                cur.execute(
+                    'SELECT id_categoria FROM kina.Categorias WHERE id_categoria IN (%s, %s);',
+                    (id_origen, id_destino),
+                )
+                if len(cur.fetchall()) != 2:
+                    raise ValueError('No existe alguna de las categorías')
+                cur.execute(
+                    'UPDATE kina.Productos SET id_categoria = %s WHERE id_categoria = %s;',
+                    (id_destino, id_origen))
+                cur.execute(
+                    'UPDATE kina.Transacciones SET id_categoria = %s WHERE id_categoria = %s;',
+                    (id_destino, id_origen))
+                cur.execute(
+                    'DELETE FROM kina.Categorias WHERE id_categoria = %s;', (id_origen,))
+    except Exception as e:
+        logger.error('[CATALOGO] --> Error al fusionar categorías: %s', e)
+        raise
+
+
+#----| Listar categorías
+def listar_categorias() -> List[Dict[str, Any]]:
+    """Devuelve todas las categorías con id y nombre.
+
+    Returns:
+        List[Dict]: Lista de diccionarios con id_categoria y nombre.
+    """
+    sql = """
+        SELECT id_categoria, nombre FROM kina.Categorias
+        ORDER BY id_categoria;
+    """
+    try:
+        with _obtener_cursor() as cur:
+            cur.execute(sql)
+            if cur.description is None:
+                return []
+            cols = [desc[0] for desc in cur.description]
+            resultados = [dict(zip(cols, fila)) for fila in cur.fetchall()]
+            return resultados
+    except Exception as e:
+        logger.error('[CATALOGO] --> Error al listar categorías: %s', e)
+        raise
+
+
+## -- ## -- ## -- ## --| PRODUCTOS|-- ## -- ## -- ## -- ##
+
+#----| Renombrar producto
 def renombrar_producto(id_producto: int, nuevo_nombre: str) -> str:
     """Renombra producto normalizando su nombre y evitando duplicados."""
     nombre_limpio = normalizar_texto(nuevo_nombre)
@@ -175,7 +201,7 @@ def insertar_producto(nombre_estandar: str, unidad_base: str,
     try:
         with _obtener_cursor(cursor) as cur:
             cur.execute(sql_insert,
-                         (nombre_estandar, unidad_base, id_categoria))
+                            (nombre_estandar, unidad_base, id_categoria))
             fila = cur.fetchone()
             if fila is None:
                 cur.execute(sql_select, (nombre_estandar, ))
@@ -186,91 +212,6 @@ def insertar_producto(nombre_estandar: str, unidad_base: str,
             return fila[0]
     except Exception as e:
         logger.error('[CATALOGO] --> Error al insertar producto: %s', e)
-        raise
-
-
-#----| Insertar alias de producto
-def insertar_alias(id_producto: int, alias: str,
-                    id_establecimiento: Optional[int], confianza: float,
-                    verificado: bool, origen: str = 'ia',
-                    cursor: Optional[Any] = None) -> Optional[int]:
-    """Asocia un alias a un producto; si ya existe, devuelve su id_alias.
-
-    Args:
-        id_producto: Id del producto.
-        alias: Texto del alias.
-        id_establecimiento: Id del establecimiento (puede ser None).
-        confianza: Nivel de confianza (0‑1).
-        verificado: Marca si el alias está verificado.
-        origen: Origen del alias ('ia' o 'manual').
-        cursor: Cursor opcional para reutilizar transacción.
-    Returns:
-        int|None: Id del alias insertado o recuperado, None si falla.
-    """
-    sql_insert = """
-        INSERT INTO kina.Alias_Productos (id_producto, alias, id_establecimiento, confianza, verificado, origen)
-        VALUES (%s, %s, %s, %s, %s, %s)
-        ON CONFLICT DO NOTHING
-        RETURNING id_alias;
-    """
-    sql_select = """
-        SELECT id_alias FROM kina.Alias_Productos
-        WHERE id_producto = %s AND alias = %s
-            AND (id_establecimiento = %s OR (id_establecimiento IS NULL AND %s IS NULL));
-    """
-    try:
-        with _obtener_cursor(cursor) as cur:
-            cur.execute(sql_insert, (id_producto, alias, id_establecimiento,
-                                        confianza, verificado, origen))
-            fila = cur.fetchone()
-            if fila is None:
-                cur.execute(sql_select, (id_producto, alias, 
-                                            id_establecimiento, id_establecimiento))
-                fila = cur.fetchone()
-            if fila is None:
-                logger.error('[CATALOGO] --> ID de alias no devuelto')
-                raise RuntimeError('Fallo al obtener id alias')
-            return fila[0]
-    except Exception as e:
-        logger.error('[CATALOGO] --> Error al insertar alias: %s', e)
-        raise
-
-
-#----| Buscar producto por alias
-def buscar_producto_por_alias(
-        alias: str,
-        id_establecimiento: Optional[int]) -> Optional[Tuple[int, int]]:
-    """Busca el id de producto y el id de alias asociados a un alias.
-
-    Primero intenta un alias específico del establecimiento y, si no
-    encuentra nada, busca un alias genérico (id_establecimiento IS NULL).
-
-    Args:
-        alias: Texto del alias a buscar.
-        id_establecimiento: Id del establecimiento (puede ser None).
-    Returns:
-        tuple[int, int]|None: Tupla `(id_producto, id_alias)` o None si no
-        existe.
-    """
-    sql_specific = """
-        SELECT id_producto, id_alias FROM kina.Alias_Productos
-        WHERE alias = %s AND id_establecimiento = %s;
-    """
-    sql_generic = """
-        SELECT id_producto, id_alias FROM kina.Alias_Productos
-        WHERE alias = %s AND id_establecimiento IS NULL;
-    """
-    try:
-        with _obtener_cursor() as cur:
-            cur.execute(sql_specific, (alias, id_establecimiento))
-            fila = cur.fetchone()
-            if fila:
-                return (fila[0], fila[1])
-            cur.execute(sql_generic, (alias, ))
-            fila = cur.fetchone()
-            return (fila[0], fila[1]) if fila else None
-    except Exception as e:
-        logger.error('[CATALOGO] --> Error al buscar alias: %s', e)
         raise
 
 
@@ -353,6 +294,7 @@ def listar_productos_similares(
         raise
 
 
+#----| Fusionar productos
 def fusionar_productos(id_origen: int, id_destino: int) -> Dict[str, int]:
     """Mueve líneas y alias al producto destino y elimina el origen."""
     if id_origen == id_destino:
@@ -376,8 +318,8 @@ def fusionar_productos(id_origen: int, id_destino: int) -> Dict[str, int]:
                     WHERE origen.id_producto = %s AND EXISTS (
                         SELECT 1 FROM kina.Alias_Productos destino
                         WHERE destino.id_producto = %s
-                          AND destino.id_establecimiento IS NOT DISTINCT FROM origen.id_establecimiento
-                          AND destino.alias = origen.alias
+                            AND destino.id_establecimiento IS NOT DISTINCT FROM origen.id_establecimiento
+                            AND destino.alias = origen.alias
                     );
                 ''', (id_origen, id_destino))
                 cur.execute(
@@ -392,83 +334,6 @@ def fusionar_productos(id_origen: int, id_destino: int) -> Dict[str, int]:
         raise
 
 
-def fusionar_categorias(id_origen: int, id_destino: int) -> None:
-    """Mueve productos y transacciones a la categoría destino y elimina origen."""
-    if id_origen == id_destino:
-        raise ValueError('La categoría origen y destino deben ser distintas')
-    try:
-        with gestionar_conexion() as conexion:
-            with conexion.cursor() as cur:
-                cur.execute(
-                    'SELECT id_categoria FROM kina.Categorias WHERE id_categoria IN (%s, %s);',
-                    (id_origen, id_destino),
-                )
-                if len(cur.fetchall()) != 2:
-                    raise ValueError('No existe alguna de las categorías')
-                cur.execute('UPDATE kina.Productos SET id_categoria = %s WHERE id_categoria = %s;', (id_destino, id_origen))
-                cur.execute('UPDATE kina.Transacciones SET id_categoria = %s WHERE id_categoria = %s;', (id_destino, id_origen))
-                cur.execute('DELETE FROM kina.Categorias WHERE id_categoria = %s;', (id_origen,))
-    except Exception as e:
-        logger.error('[CATALOGO] --> Error al fusionar categorías: %s', e)
-        raise
-
-
-#----| Listar categorías
-def listar_categorias() -> List[Dict[str, Any]]:
-    """Devuelve todas las categorías con id y nombre.
-
-    Returns:
-        List[Dict]: Lista de diccionarios con id_categoria y nombre.
-    """
-    sql = """
-        SELECT id_categoria, nombre FROM kina.Categorias
-        ORDER BY id_categoria;
-    """
-    try:
-        with _obtener_cursor() as cur:
-            cur.execute(sql)
-            if cur.description is None:
-                return []
-            cols = [desc[0] for desc in cur.description]
-            resultados = [dict(zip(cols, fila)) for fila in cur.fetchall()]
-            return resultados
-    except Exception as e:
-        logger.error('[CATALOGO] --> Error al listar categorías: %s', e)
-        raise
-
-
-#----| Listar alias pendientes de verificación
-def listar_alias_pendientes(limite: int = 50) -> List[Dict[str, Any]]:
-    """Devuelve alias sin verificar con los nombres de producto y establecimiento.
-
-    Args:
-        limite: Número máximo de alias pendientes.
-    Returns:
-        Lista de diccionarios con los datos del alias y sus nombres asociados.
-    """
-    sql = """
-        SELECT ap.id_alias, ap.alias, ap.confianza, p.nombre_estandar,
-               e.nombre AS nombre_establecimiento
-        FROM kina.Alias_Productos AS ap
-        JOIN kina.Productos AS p ON p.id_producto = ap.id_producto
-        LEFT JOIN kina.Establecimientos AS e
-            ON e.id_establecimiento = ap.id_establecimiento
-        WHERE ap.verificado = FALSE
-        ORDER BY ap.id_alias
-        LIMIT %s;
-    """
-    try:
-        with _obtener_cursor() as cur:
-            cur.execute(sql, (limite,))
-            if cur.description is None:
-                return []
-            cols = [desc[0] for desc in cur.description]
-            return [dict(zip(cols, fila)) for fila in cur.fetchall()]
-    except Exception as e:
-        logger.error('[CATALOGO] --> Error al listar alias pendientes: %s', e)
-        raise
-
-
 #----| Listar productos pendientes de verificación
 def listar_productos_pendientes(limite: int = 50) -> List[Dict[str, Any]]:
     """Devuelve productos sin verificar con el nombre de su categoría.
@@ -480,7 +345,7 @@ def listar_productos_pendientes(limite: int = 50) -> List[Dict[str, Any]]:
     """
     sql = """
         SELECT p.id_producto, p.nombre_estandar, p.unidad_base,
-               c.nombre AS nombre_categoria
+                c.nombre AS nombre_categoria
         FROM kina.Productos AS p
         LEFT JOIN kina.Categorias AS c ON c.id_categoria = p.id_categoria
         WHERE p.verificado = FALSE
@@ -553,29 +418,6 @@ def actualizar_unidad_producto(
         raise
 
 
-#----| Marcar alias como verificado
-def marcar_alias_verificado(id_alias: int) -> bool:
-    """Marca un alias como verificado y registra la fecha de verificación.
-
-    Args:
-        id_alias: Identificador del alias.
-    Returns:
-        True si se modificó una fila; False en caso contrario.
-    """
-    sql = """
-        UPDATE kina.Alias_Productos
-        SET verificado = TRUE, fecha_verificacion = NOW()
-        WHERE id_alias = %s;
-    """
-    try:
-        with _obtener_cursor() as cur:
-            cur.execute(sql, (id_alias,))
-            return cur.rowcount > 0
-    except Exception as e:
-        logger.error('[CATALOGO] --> Error al verificar alias: %s', e)
-        raise
-
-
 #----| Marcar producto como verificado
 def marcar_producto_verificado(id_producto: int) -> bool:
     """Marca un producto como verificado.
@@ -599,10 +441,152 @@ def marcar_producto_verificado(id_producto: int) -> bool:
         raise
 
 
+## -- ## -- ## -- ## --| ALIAS|-- ## -- ## -- ## -- ##
+
+#----| Insertar alias de producto
+def insertar_alias(id_producto: int, alias: str,
+                    id_establecimiento: Optional[int], confianza: float,
+                    verificado: bool, origen: str = 'ia',
+                    cursor: Optional[Any] = None) -> Optional[int]:
+    """Asocia un alias a un producto; si ya existe, devuelve su id_alias.
+
+    Args:
+        id_producto: Id del producto.
+        alias: Texto del alias.
+        id_establecimiento: Id del establecimiento (puede ser None).
+        confianza: Nivel de confianza (0‑1).
+        verificado: Marca si el alias está verificado.
+        origen: Origen del alias ('ia' o 'manual').
+        cursor: Cursor opcional para reutilizar transacción.
+    Returns:
+        int|None: Id del alias insertado o recuperado, None si falla.
+    """
+    sql_insert = """
+        INSERT INTO kina.Alias_Productos (id_producto, alias, id_establecimiento, confianza, verificado, origen)
+        VALUES (%s, %s, %s, %s, %s, %s)
+        ON CONFLICT DO NOTHING
+        RETURNING id_alias;
+    """
+    sql_select = """
+        SELECT id_alias FROM kina.Alias_Productos
+        WHERE id_producto = %s AND alias = %s
+            AND (id_establecimiento = %s OR (id_establecimiento IS NULL AND %s IS NULL));
+    """
+    try:
+        with _obtener_cursor(cursor) as cur:
+            cur.execute(sql_insert, (id_producto, alias, id_establecimiento,
+                                        confianza, verificado, origen))
+            fila = cur.fetchone()
+            if fila is None:
+                cur.execute(sql_select, (id_producto, alias,
+                                            id_establecimiento, id_establecimiento))
+                fila = cur.fetchone()
+            if fila is None:
+                logger.error('[CATALOGO] --> ID de alias no devuelto')
+                raise RuntimeError('Fallo al obtener id alias')
+            return fila[0]
+    except Exception as e:
+        logger.error('[CATALOGO] --> Error al insertar alias: %s', e)
+        raise
+
+
+#----| Buscar producto por alias
+def buscar_producto_por_alias(
+        alias: str,
+        id_establecimiento: Optional[int]) -> Optional[Tuple[int, int]]:
+    """Busca el id de producto y el id de alias asociados a un alias.
+
+    Primero intenta un alias específico del establecimiento y, si no
+    encuentra nada, busca un alias genérico (id_establecimiento IS NULL).
+
+    Args:
+        alias: Texto del alias a buscar.
+        id_establecimiento: Id del establecimiento (puede ser None).
+    Returns:
+        tuple[int, int]|None: Tupla `(id_producto, id_alias)` o None si no
+        existe.
+    """
+    sql_specific = """
+        SELECT id_producto, id_alias FROM kina.Alias_Productos
+        WHERE alias = %s AND id_establecimiento = %s;
+    """
+    sql_generic = """
+        SELECT id_producto, id_alias FROM kina.Alias_Productos
+        WHERE alias = %s AND id_establecimiento IS NULL;
+    """
+    try:
+        with _obtener_cursor() as cur:
+            cur.execute(sql_specific, (alias, id_establecimiento))
+            fila = cur.fetchone()
+            if fila:
+                return (fila[0], fila[1])
+            cur.execute(sql_generic, (alias, ))
+            fila = cur.fetchone()
+            return (fila[0], fila[1]) if fila else None
+    except Exception as e:
+        logger.error('[CATALOGO] --> Error al buscar alias: %s', e)
+        raise
+
+
+#----| Listar alias pendientes de verificación
+def listar_alias_pendientes(limite: int = 50) -> List[Dict[str, Any]]:
+    """Devuelve alias sin verificar con los nombres de producto y establecimiento.
+
+    Args:
+        limite: Número máximo de alias pendientes.
+    Returns:
+        Lista de diccionarios con los datos del alias y sus nombres asociados.
+    """
+    sql = """
+        SELECT ap.id_alias, ap.alias, ap.confianza, p.nombre_estandar,
+                e.nombre AS nombre_establecimiento
+        FROM kina.Alias_Productos AS ap
+        JOIN kina.Productos AS p ON p.id_producto = ap.id_producto
+        LEFT JOIN kina.Establecimientos AS e
+            ON e.id_establecimiento = ap.id_establecimiento
+        WHERE ap.verificado = FALSE
+        ORDER BY ap.id_alias
+        LIMIT %s;
+    """
+    try:
+        with _obtener_cursor() as cur:
+            cur.execute(sql, (limite,))
+            if cur.description is None:
+                return []
+            cols = [desc[0] for desc in cur.description]
+            return [dict(zip(cols, fila)) for fila in cur.fetchall()]
+    except Exception as e:
+        logger.error('[CATALOGO] --> Error al listar alias pendientes: %s', e)
+        raise
+
+
+#----| Marcar alias como verificado
+def marcar_alias_verificado(id_alias: int) -> bool:
+    """Marca un alias como verificado y registra la fecha de verificación.
+
+    Args:
+        id_alias: Identificador del alias.
+    Returns:
+        True si se modificó una fila; False en caso contrario.
+    """
+    sql = """
+        UPDATE kina.Alias_Productos
+        SET verificado = TRUE, fecha_verificacion = NOW()
+        WHERE id_alias = %s;
+    """
+    try:
+        with _obtener_cursor() as cur:
+            cur.execute(sql, (id_alias,))
+            return cur.rowcount > 0
+    except Exception as e:
+        logger.error('[CATALOGO] --> Error al verificar alias: %s', e)
+        raise
+
+
 #----| Guardar formato de alias
 def guardar_formato_alias(id_alias: int, modo: str,
-                          cantidad: Optional[float] = None,
-                          unidad: Optional[str] = None) -> bool:
+                            cantidad: Optional[float] = None,
+                            unidad: Optional[str] = None) -> bool:
     """Guarda el formato fijo o variable asociado a un alias."""
     if modo not in ('fijo', 'variable'):
         logger.warning('[CATALOGO] --> Modo de formato no válido: %s', modo)
@@ -645,7 +629,8 @@ def obtener_formato_alias(id_alias: int) -> Optional[Dict[str, Any]]:
             if fila is None:
                 return None
             if cur.description is None:
-                logger.warning('[CATALOGO] No se obtuvo la descripción del formato del alias %s', id_alias)
+                logger.warning(
+                    '[CATALOGO] No se obtuvo la descripción del formato del alias %s', id_alias)
                 return None
             cols = [desc[0] for desc in cur.description]
             return dict(zip(cols, fila))
@@ -674,7 +659,9 @@ def ultima_medida_alias(id_alias: int) -> Optional[Dict[str, Any]]:
             if fila is None:
                 return None
             if cur.description is None:
-                logger.warning('[CATALOGO] No se obtuvo la descripción de la última medida del alias %s', id_alias)
+                logger.warning(
+                    '[CATALOGO] No se obtuvo la descripción de la última medida del alias %s',
+                                                                                    id_alias)
                 return None
             cols = [desc[0] for desc in cur.description]
             return dict(zip(cols, fila))

@@ -11,6 +11,7 @@ from src.utils.logger import logger_personalizado
 #----| Logger personalizado
 logger: logging.Logger = logger_personalizado('sv-establecimiento', 'establecimientos.log')
 
+
 ## -- ## -- ## -- ## --| FUNCIONES|-- ## -- ## -- ## -- ##
 #----| Insertar establecimiento
 def insertar_establecimiento(nombre: str, tipo: str) -> Optional[int]:
