@@ -13,7 +13,7 @@ from src.servicios.medidas import calcular_medida, convertir_a_base
 from src.utils.logger import logger_personalizado
 
 #----| Logger personalizado
-logger: logging.Logger = logger_personalizado('sv-transacciones', 'transacciones.log')
+logger: logging.Logger = logger_personalizado('db-transacciones', 'transacciones.log')
 
 ## -- ## -- ## -- ## --| FUNCIONES|-- ## -- ## -- ## -- ##
 #----| Helper: obtener cursor
@@ -142,16 +142,15 @@ def insertar_linea(id_transaccion: int, id_producto: Optional[int], id_alias: Op
     sql = """
         INSERT INTO kina.lineas_ticket
         (id_transaccion, id_producto, id_alias, nombre_original_ticket, cantidad,
-         unidad_medida, precio_unitario_medida, importe_linea, cantidad_medida,
-         unidad_base, precio_por_base)
+            unidad_medida, precio_unitario_medida, importe_linea, cantidad_medida,
+            unidad_base, precio_por_base)
         VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
         RETURNING id_linea;
     """
     try:
         formato = (
             obtener_formato_alias(id_alias)
-            if id_alias is not None else None
-        )
+            if id_alias is not None else None)
         cantidad_medida: Optional[float] = None
         unidad_base: Optional[str] = None
         precio_por_base: Optional[float] = None
@@ -161,8 +160,7 @@ def insertar_linea(id_transaccion: int, id_producto: Optional[int], id_alias: Op
                 cur.execute(
                     'SELECT unidad_base FROM kina.productos '
                     'WHERE id_producto = %s;',
-                    (id_producto,),
-                )
+                    (id_producto,),)
                 producto = cur.fetchone()
                 if producto is not None:
                     unidad_producto = producto[0]
@@ -171,8 +169,7 @@ def insertar_linea(id_transaccion: int, id_producto: Optional[int], id_alias: Op
                 unidad_medida,
                 formato.get('formato_modo') if formato else None,
                 formato.get('formato_cantidad') if formato else None,
-                formato.get('formato_unidad') if formato else None,
-            )
+                formato.get('formato_unidad') if formato else None,)
             if medida is not None and medida[1] == unidad_producto:
                 cantidad_medida, unidad_base = medida
                 precio_por_base = importe_linea / cantidad_medida
@@ -219,8 +216,7 @@ def aplicar_medida_linea(id_linea: int, cantidad: float, unidad: str) -> bool:
             precio_por_base = float(fila[0]) / cantidad_medida
             cur.execute(
                 sql_actualizar,
-                (cantidad_medida, unidad_base, precio_por_base, id_linea),
-            )
+                (cantidad_medida, unidad_base, precio_por_base, id_linea))
             return cur.rowcount > 0
     except Exception as e:
         logger.error('[APLICAR_MEDIDA_LINEA] --> error: %s', e)
@@ -232,8 +228,8 @@ def listar_lineas_sin_medida(id_transaccion: int) -> List[Dict[str, Any]]:
     """Lista las líneas de una transacción que aún no tienen medida calculada."""
     sql = """
         SELECT id_linea, id_producto, id_alias, nombre_original_ticket,
-               cantidad, unidad_medida, precio_unitario_medida, importe_linea,
-               cantidad_medida, unidad_base, precio_por_base
+                cantidad, unidad_medida, precio_unitario_medida, importe_linea,
+                cantidad_medida, unidad_base, precio_por_base
         FROM kina.lineas_ticket
         WHERE id_transaccion = %s AND precio_por_base IS NULL
             AND medida_descartada = FALSE
@@ -250,16 +246,16 @@ def listar_lineas_sin_medida(id_transaccion: int) -> List[Dict[str, Any]]:
         logger.error('[LISTAR_LINEAS_SIN_MEDIDA] --> error: %s', e)
         raise
 
-
+#----| Listar sin medida
 def listar_lineas_sin_medida_todas(
         offset: int = 0, limite: int = 5) -> List[Dict[str, Any]]:
     """Lista medidas pendientes de cualquier ticket, más recientes primero."""
     sql = """
         SELECT lt.id_linea, lt.nombre_original_ticket, lt.importe_linea,
-               lt.id_alias, lt.id_producto,
-               p.nombre_estandar AS nombre_producto,
-               e.nombre AS establecimiento,
-               t.fecha_hora AS fecha_ticket
+                lt.id_alias, lt.id_producto,
+                p.nombre_estandar AS nombre_producto,
+                e.nombre AS establecimiento,
+                t.fecha_hora AS fecha_ticket
         FROM kina.lineas_ticket AS lt
         JOIN kina.transacciones AS t ON t.id_transaccion = lt.id_transaccion
         LEFT JOIN kina.productos AS p ON p.id_producto = lt.id_producto
@@ -281,15 +277,15 @@ def listar_lineas_sin_medida_todas(
         logger.error('[LISTAR_LINEAS_SIN_MEDIDA_TODAS] --> error: %s', e)
         raise
 
-
+#----| Obtener linea sin medida
 def obtener_linea_sin_medida(id_linea: int) -> Optional[Dict[str, Any]]:
     """Obtiene una línea todavía pendiente de medida con datos de su ticket."""
     sql = """
         SELECT lt.id_linea, lt.nombre_original_ticket, lt.importe_linea,
-               lt.id_alias, lt.id_producto,
-               p.nombre_estandar AS nombre_producto,
-               e.nombre AS establecimiento,
-               t.fecha_hora AS fecha_ticket
+                lt.id_alias, lt.id_producto,
+                p.nombre_estandar AS nombre_producto,
+                e.nombre AS establecimiento,
+                t.fecha_hora AS fecha_ticket
         FROM kina.lineas_ticket AS lt
         JOIN kina.transacciones AS t ON t.id_transaccion = lt.id_transaccion
         LEFT JOIN kina.productos AS p ON p.id_producto = lt.id_producto
@@ -310,7 +306,7 @@ def obtener_linea_sin_medida(id_linea: int) -> Optional[Dict[str, Any]]:
         logger.error('[OBTENER_LINEA_SIN_MEDIDA] --> error: %s', e)
         raise
 
-
+#----| Descartar medida linea
 def descartar_medida_linea(id_linea: int) -> bool:
     """Marca como descartada una línea que no recibirá medida."""
     sql = """
@@ -332,7 +328,7 @@ def recalcular_lineas_alias(id_alias: int) -> int:
     """Recalcula las medidas de todas las líneas asociadas al alias."""
     sql_listar = """
         SELECT lt.id_linea, lt.cantidad, lt.unidad_medida, lt.importe_linea,
-               COALESCE(p.unidad_base, pa.unidad_base) AS unidad_producto
+                COALESCE(p.unidad_base, pa.unidad_base) AS unidad_producto
         FROM kina.lineas_ticket lt
         LEFT JOIN kina.productos p ON p.id_producto = lt.id_producto
         LEFT JOIN kina.alias_productos a ON a.id_alias = lt.id_alias
@@ -363,26 +359,19 @@ def recalcular_lineas_alias(id_alias: int) -> int:
                     linea['unidad_medida'],
                     formato.get('formato_modo') if formato else None,
                     formato.get('formato_cantidad') if formato else None,
-                    formato.get('formato_unidad') if formato else None,
-                )
+                    formato.get('formato_unidad') if formato else None,)
                 cantidad_medida: Optional[float] = None
                 unidad_base: Optional[str] = None
                 precio_por_base: Optional[float] = None
                 if (
                     medida is not None
-                    and medida[1] == linea['unidad_producto']
-                ):
+                    and medida[1] == linea['unidad_producto']):
                     cantidad_medida, unidad_base = medida
                     precio_por_base = (
-                        float(linea['importe_linea']) / cantidad_medida
-                    )
+                        float(linea['importe_linea']) / cantidad_medida)
                 cur.execute(
                     sql_actualizar,
-                    (
-                        cantidad_medida, unidad_base, precio_por_base,
-                        linea['id_linea'],
-                    ),
-                )
+                    (cantidad_medida, unidad_base, precio_por_base, linea['id_linea'],),)
                 actualizadas += cur.rowcount
             return actualizadas
     except Exception as e:

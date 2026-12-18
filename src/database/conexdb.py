@@ -2,6 +2,7 @@
 Se encarga de realizar la conexion con la base de datos.
 Realiza tanto la gestion como la ejecución de archivos sql.
 """
+
 ## -- ## -- ## -- ## --| IMPORT|-- ## -- ## -- ## -- ##
 #--| Librerias Python
 from contextlib import contextmanager

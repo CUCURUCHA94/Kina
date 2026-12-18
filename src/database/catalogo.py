@@ -10,7 +10,7 @@ from src.database.conexdb import gestionar_conexion
 from src.servicios.normalizacion import normalizar_texto
 from src.utils.logger import logger_personalizado
 #----| Logger personalizado
-logger: logging.Logger = logger_personalizado('sv-catalogo', 'catalogo.log')
+logger: logging.Logger = logger_personalizado('db-catalogo', 'catalogo.log')
 
 
 ## -- ## -- ## -- ## --| HELPERS|-- ## -- ## -- ## -- ##

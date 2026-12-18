@@ -9,7 +9,7 @@ from src.database.conexdb import gestionar_conexion
 from src.utils.logger import logger_personalizado
 
 #----| Logger personalizado
-logger: logging.Logger = logger_personalizado('sv-establecimiento', 'establecimientos.log')
+logger: logging.Logger = logger_personalizado('db-establecimiento', 'establecimientos.log')
 
 
 ## -- ## -- ## -- ## --| FUNCIONES|-- ## -- ## -- ## -- ##
