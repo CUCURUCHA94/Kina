@@ -16,6 +16,7 @@ from src.ia.prompts.prompt_consulta import PROMPT_CONSULTA
 from src.servicios.normalizacion import normalizar_texto
 from src.utils.logger import logger_personalizado
 
+#----| Logger personalizado
 logger = logger_personalizado('sv-precios', 'precios.log')
 MESES = (
     'ene', 'feb', 'mar', 'abr', 'may', 'jun',
@@ -23,6 +24,8 @@ MESES = (
 )
 
 
+## -- ## -- ## -- ## --| FUNCIONES |-- ## -- ## -- ## -- ##
+#----| Interpretar consulta
 def interpretar_consulta(texto: str) -> Dict[str, Optional[str]]:
     """Extrae producto y establecimiento opcional de una consulta."""
     if not isinstance(texto, str) or not texto.strip():
@@ -50,6 +53,7 @@ def interpretar_consulta(texto: str) -> Dict[str, Optional[str]]:
     return resultado
 
 
+#----| Resolver producto
 def resolver_producto(texto: str) -> Optional[Dict[str, Any]]:
     """Resuelve primero por alias exacto y después mediante similitudes."""
     if not isinstance(texto, str) or not texto.strip():
@@ -77,6 +81,7 @@ def resolver_producto(texto: str) -> Optional[Dict[str, Any]]:
     return dict(candidato, id_alias=None)
 
 
+#----| Ranking precio por base
 def ranking_precio_por_base(
         id_producto: int, limite: int = 5) -> List[Dict[str, Any]]:
     """Devuelve el último precio conocido por establecimiento, ascendente."""
@@ -85,6 +90,7 @@ def ranking_precio_por_base(
     return _consultar_ranking(id_producto, limite)
 
 
+#----| Consultar ranking
 def _consultar_ranking(
         id_producto: int, limite: Optional[int]) -> List[Dict[str, Any]]:
     sql = """
@@ -118,6 +124,7 @@ def _consultar_ranking(
             ]
 
 
+#----| Contar sin medida
 def contar_sin_medida(id_producto: int) -> int:
     """Cuenta líneas del producto sin precio medible que compare la vista."""
     sql = """
@@ -135,6 +142,7 @@ def contar_sin_medida(id_producto: int) -> int:
             return int(fila[0])
 
 
+#----| Formatear fecha
 def _formatear_fecha(valor: Any) -> str:
     if isinstance(valor, datetime):
         fecha = valor.date()
@@ -147,11 +155,13 @@ def _formatear_fecha(valor: Any) -> str:
     return f'{fecha.day} {MESES[fecha.month - 1]}'
 
 
+#----| Formatear precio
 def _formatear_precio(valor: Any) -> str:
     numero = float(valor)
     return f'{numero:,.2f}'.replace(',', 'X').replace('.', ',').replace('X', '.')
 
 
+#----| Responder consulta
 def responder_consulta(texto: str) -> str:
     """Devuelve un ranking compacto de precios por producto consultado."""
     consulta = interpretar_consulta(texto)

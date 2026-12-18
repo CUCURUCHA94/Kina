@@ -1,9 +1,12 @@
 """Servicio de procesamiento y reintento de tickets pendientes."""
+
+## -- ## -- ## -- ## --| IMPORT|-- ## -- ## -- ## -- ##
+#--| Librerias Python
 import base64
 import logging
 from datetime import date
 from typing import Any, Callable, Dict, List
-
+#--| Mis imports
 from src.database.tickets_pendientes import (
     listar_reintentables,
     marcar_error,
@@ -14,6 +17,7 @@ from src.database.tickets_pendientes import (
 from src.servicios.tickets import procesar_ticket
 from src.utils.logger import logger_personalizado
 
+#----| Logger personalizado
 logger: logging.Logger = logger_personalizado(
     'sv-tickets-pendientes', 'tickets_pendientes.log',
 )
@@ -21,6 +25,8 @@ logger: logging.Logger = logger_personalizado(
 Descargar = Callable[[str], bytes]
 
 
+## -- ## -- ## -- ## --| FUNCIONES |-- ## -- ## -- ## -- ##
+#----| Procesar pendiente
 def procesar_pendiente(
         id_pendiente: int,
         descargar: Descargar) -> Dict[str, Any]:

@@ -1,7 +1,12 @@
 """Conversión explícita de cantidades a las unidades base del catálogo."""
+
+## -- ## -- ## -- ## --| IMPORT|-- ## -- ## -- ## -- ##
+#--| Librerias Python
 from typing import Optional, Tuple
 
 
+## -- ## -- ## -- ## --| FUNCIONES |-- ## -- ## -- ## -- ##
+#----| Convertir a base
 def convertir_a_base(cantidad: float, unidad: str) -> Tuple[float, str]:
     """Convierte gramos a kilogramos y mililitros a litros."""
     unidad_normalizada = unidad.strip().lower()
@@ -15,6 +20,7 @@ def convertir_a_base(cantidad: float, unidad: str) -> Tuple[float, str]:
     raise ValueError(f'Unidad no válida para conversión: {unidad}')
 
 
+#----| Calcular medida
 def calcular_medida(
         cantidad: float,
         unidad_linea: Optional[str],

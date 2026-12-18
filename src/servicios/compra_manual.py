@@ -25,6 +25,7 @@ from src.ia.prompts.prompt_manual import PROMPT_MANUAL
 from src.servicios.normalizacion import normalizar_texto
 from src.utils.logger import logger_personalizado
 
+#----| Logger personalizado
 logger = logger_personalizado('sv-compra-manual', 'compra_manual.log')
 UNIDADES_VALIDAS = {'kg', 'g', 'l', 'ml', 'ud'}
 CAMPOS_VALIDOS = {
@@ -33,6 +34,8 @@ CAMPOS_VALIDOS = {
 }
 
 
+## -- ## -- ## -- ## --| FUNCIONES |-- ## -- ## -- ## -- ##
+#----| Numero
 def _numero(valor: Any, campo: str) -> Optional[float]:
     """Valida un número finito, admitiendo texto decimal con coma."""
     if valor is None:
@@ -48,6 +51,7 @@ def _numero(valor: Any, campo: str) -> Optional[float]:
     return numero
 
 
+#----| Fecha iso
 def _fecha_iso(valor: Any) -> Optional[str]:
     if valor is None:
         return None
@@ -59,6 +63,7 @@ def _fecha_iso(valor: Any) -> Optional[str]:
         raise ValueError('El campo fecha debe tener formato YYYY-MM-DD') from error
 
 
+#----| Interpretar compra
 def interpretar_compra(texto: str, hoy: date) -> Dict[str, Any]:
     """Extrae los datos de compra del texto y resuelve las fechas relativas."""
     if not isinstance(texto, str) or not texto.strip():
@@ -129,6 +134,7 @@ def interpretar_compra(texto: str, hoy: date) -> Dict[str, Any]:
     }
 
 
+#----| Resolver borrador
 def resolver_borrador(borrador: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     """Añade identificadores existentes al borrador, sin crear registros."""
     if not isinstance(borrador, dict):
@@ -171,6 +177,7 @@ def resolver_borrador(borrador: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     return resuelto
 
 
+#----| Actualizar campo
 def actualizar_campo(
         borrador: Dict[str, Any], campo: str, valor: Any) -> Dict[str, Any]:
     """Actualiza un campo permitido del borrador tras validar su tipo."""
@@ -210,6 +217,7 @@ def actualizar_campo(
     return actualizado
 
 
+#----| Guardar compra
 def guardar_compra(borrador: Dict[str, Any]) -> int:
     """Guarda la transacción manual y su única línea de producto."""
     if not isinstance(borrador, dict):

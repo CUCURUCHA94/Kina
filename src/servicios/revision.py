@@ -68,8 +68,8 @@ def obtener_detalle_pendiente(
     consultas = {
         'alias': """
             SELECT ap.id_alias AS id_item, ap.id_producto, ap.alias,
-                   p.nombre_estandar, c.nombre AS nombre_categoria,
-                   p.unidad_base
+                    p.nombre_estandar, c.nombre AS nombre_categoria,
+                    p.unidad_base
             FROM kina.Alias_Productos AS ap
             JOIN kina.Productos AS p ON p.id_producto = ap.id_producto
             LEFT JOIN kina.Categorias AS c ON c.id_categoria = p.id_categoria
@@ -77,8 +77,8 @@ def obtener_detalle_pendiente(
         """,
         'producto': """
             SELECT p.id_producto AS id_item, p.id_producto, NULL AS alias,
-                   p.nombre_estandar, c.nombre AS nombre_categoria,
-                   p.unidad_base
+                    p.nombre_estandar, c.nombre AS nombre_categoria,
+                    p.unidad_base
             FROM kina.Productos AS p
             LEFT JOIN kina.Categorias AS c ON c.id_categoria = p.id_categoria
             WHERE p.id_producto = %s;
