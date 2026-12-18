@@ -1,4 +1,5 @@
 """Módulo de clasificación de líneas mediante IA"""
+
 ## -- ## -- ## -- ## --| IMPORT|-- ## -- ## -- ## -- ##
 #--| Librerias Python
 import json
@@ -13,13 +14,12 @@ from src.database.catalogo import listar_productos
 #----| Logger personalizado
 logger: logging.Logger = logger_personalizado('IA-clasif', 'clasificacion.log')
 
+
 ## -- ## -- ## -- ## --| FUNCIONES |-- ## -- ## -- ## -- ##
 #----| Clasificar líneas
-def clasificar_lineas(
-        lineas: List[Dict[str, Any]],
-        categorias: List[str],
+def clasificar_lineas(lineas: List[Dict[str, Any]],categorias: List[str],
         productos_existentes: Optional[List[Dict[str, Any]]] = None,
-) -> List[Dict[str, Any]]:
+        ) -> List[Dict[str, Any]]:
     """Clasifica líneas de ticket en lotes de hasta 20 por llamada al modelo.
 
     Args:
@@ -47,13 +47,10 @@ def clasificar_lineas(
         productos_raw = productos_existentes
 
     lista_productos: List[Dict[str, Any]] = [
-        {
-            'nombre': prod.get('nombre') or prod.get('nombre_estandar', ''),
-            'unidad_base': prod.get('unidad_base'),
-        }
+        {'nombre': prod.get('nombre') or prod.get('nombre_estandar', ''),
+        'unidad_base': prod.get('unidad_base'),}
         for prod in productos_raw
-        if isinstance(prod, dict)
-    ]
+        if isinstance(prod, dict)]
 
     unidades_validas = {'kg', 'l', 'ud'}
     resultado: List[Dict[str, Any]] = []
@@ -61,21 +58,16 @@ def clasificar_lineas(
         lote = lineas[inicio:inicio + 20]
         entrada: Dict[str, Any] = {
             'lineas': [
-                {
-                    'indice': linea.get('indice'),
+                {'indice': linea.get('indice'),
                     'nombre_original_ticket': linea.get('nombre_original_ticket', ''),
-                    'unidad_medida': linea.get('unidad_medida'),
-                }
-                for linea in lote
-            ],
+                    'unidad_medida': linea.get('unidad_medida'),}
+                for linea in lote],
             'categorias': categorias,
-            'productos_existentes': lista_productos,
-        }
+            'productos_existentes': lista_productos,}
 
         mensajes: List[Dict[str, Any]] = [
             {'role': 'system', 'content': PROMPT_CLASIFICACION},
-            {'role': 'user', 'content': json.dumps(entrada, ensure_ascii=False)},
-        ]
+            {'role': 'user', 'content': json.dumps(entrada, ensure_ascii=False)},]
 
         #Paso 2: llamar al modelo
         respuesta_raw: str = llamar_groq(mensajes, respuesta_json=True)
@@ -96,12 +88,10 @@ def clasificar_lineas(
         if len(clasificaciones) != len(lote):
             logger.error(
                 '[CLASIFICACION] --> cuenta distinta: enviadas=%s recibidas=%s',
-                len(lote), len(clasificaciones),
-            )
+                len(lote), len(clasificaciones),)
             raise ValueError(
                 f'Número de clasificaciones ({len(clasificaciones)}) '
-                f'no coincide con líneas enviadas ({len(lote)})'
-            )
+                f'no coincide con líneas enviadas ({len(lote)})')
 
         #Paso 5: validar cada clasificación y sanear unidad_base
         for i, cl in enumerate(clasificaciones):
@@ -118,15 +108,13 @@ def clasificar_lineas(
             if unidad_base not in unidades_validas:
                 logger.warning(
                     '[CLASIFICACION] --> unidad_base inválida "%s" en índice %s, usando "ud"',
-                    unidad_base, indice,
-                )
+                    unidad_base, indice,)
                 unidad_base = 'ud'
             resultado.append({
                 'indice': indice,
                 'nombre_estandar': nombre_estandar,
                 'categoria': categoria,
-                'unidad_base': unidad_base,
-            })
+                'unidad_base': unidad_base,})
 
     logger.info('[CLASIFICACION] --> %s líneas clasificadas', len(resultado))
     return resultado

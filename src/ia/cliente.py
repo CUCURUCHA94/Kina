@@ -17,7 +17,7 @@ from src.utils.logger import logger_personalizado
 # pylint: disable=unused-argument
 logger: logging.Logger = logger_personalizado('IA', 'ia.log')
 
-
+#----| Extraer texto e imagenes
 def _extraer_texto_e_imagen(mensajes: List[Dict[str, Any]]
                             ) -> tuple[str, Optional[tuple[bytes, str]]]:
     """Convierte la estructura de mensajes de chat en prompt de texto e imagen opcional."""
@@ -51,11 +51,9 @@ def _extraer_texto_e_imagen(mensajes: List[Dict[str, Any]]
     return '\n\n'.join(partes_texto), imagen_data
 
 
-def _reintentar_llamada(
-        cliente: Any,
-        llamada_fn: Any,
-        modelo: str,
-        logger_etiqueta: str) -> str:
+#----| Reintentar llamadas
+def _reintentar_llamada(cliente: Any, llamada_fn: Any,
+        modelo: str, logger_etiqueta: str) -> str:
     """Ejecuta una llamada con reintentos y logging de errores.
 
     Args:
@@ -74,8 +72,7 @@ def _reintentar_llamada(
         except Exception as err:
             logger.error(
                 '[%s] --> Error en %s (intento %s): %s',
-                logger_etiqueta, modelo, intento + 1, err
-            )
+                logger_etiqueta, modelo, intento + 1, err)
             status_code = getattr(err, 'status_code', None)
             if status_code is None:
                 status_code = getattr(err, 'code', None)
@@ -86,8 +83,7 @@ def _reintentar_llamada(
             if status_code == 429:
                 #Usar retry-after si lo trae la respuesta, con tope de 10s
                 headers = getattr(
-                    getattr(err, 'response', None), 'headers', {}
-                ) or {}
+                    getattr(err, 'response', None), 'headers', {}) or {}
                 retry_after_raw = headers.get('retry-after') or headers.get('Retry-After')
                 if retry_after_raw is not None:
                     try:

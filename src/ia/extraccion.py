@@ -1,4 +1,5 @@
 """Extracción de datos de tickets mediante IA"""
+
 ## -- ## -- ## -- ## --| IMPORT|-- ## -- ## -- ## -- ##
 #--| Librerias Python
 from typing import Any, Dict, List
@@ -11,11 +12,11 @@ from src.utils.logger import logger_personalizado
 
 #----| Logger personalizado
 logger: logging.Logger = logger_personalizado('ia_extraccion', 'ia.log')
-
 #----| Tipos válidos de establecimiento
 _TIPOS_VALIDOS = {'supermercado', 'gasolinera', 'farmacia', 'restaurante', 'otros'}
 
-
+## -- ## -- ## -- ## --| HELPER |-- ## -- ## -- ## -- ##
+#----| Detectar tipo MIME en las imagenes
 def _detectar_mime_base64(imagen_base64: str) -> str:
     """Detecta el tipo MIME básico de una imagen codificada en base64."""
     limpio = imagen_base64.strip()
@@ -50,21 +51,12 @@ def extraer_ticket(imagen_base64: str) -> Dict[str, Any]:
 
     mensajes: List[Dict[str, Any]] = [
         {'role': 'system', 'content': prompt_sistema},
-        {
-            'role': 'user',
+        {'role': 'user',
             'content': [
-                {
-                    'type': 'image_url',
-                    'image_url': {'url': data_url},
-                },
-                {
-                    'type': 'text',
-                    'text': 'Extrae los datos de este ticket.',
-                },
-            ],
-        },
-    ]
-
+                {'type': 'image_url',
+                    'image_url': {'url': data_url},},
+                {'type': 'text',
+                    'text': 'Extrae los datos de este ticket.',},],},]
     respuesta_raw = llamar_gemini(mensajes, respuesta_json=True)
 
     try:
