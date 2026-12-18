@@ -26,7 +26,7 @@ python -m pip install -r requirements.txt
 Con el entorno configurado, desde la raíz del proyecto ejecuta:
 
 ```powershell
-python -m scripts.aplicar_schema
+python -m src.database.aplicar_schema
 ```
 
 ## Iniciar con Docker Compose

@@ -108,4 +108,4 @@ def ejecutar_archivo_sql(ruta_sql: Path) -> None:
 #----| Iniciar la base de datos
 def init_db() -> None:
     """Inicializa esquemas y tablas base ejecutando scripts SQL en orden."""
-    ejecutar_archivo_sql(settings.SQL_DIR / 'schema.sql')
+    ejecutar_archivo_sql(settings.DATOS_DIR / 'schema.sql')

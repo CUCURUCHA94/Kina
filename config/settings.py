@@ -27,7 +27,7 @@ class Settings:
     #----| Rutas
     BASE_DIR: Path = BASE_DIR
     LOGS_DIR: Path = BASE_DIR / 'logs'
-    SQL_DIR: Path = BASE_DIR / 'sql'
+    DATOS_DIR: Path = BASE_DIR / 'datos'
 
     #----| Variables PostgresSQL
     DB_HOST: str = os.getenv('DB_HOST', 'localhost')

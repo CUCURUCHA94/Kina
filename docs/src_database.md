@@ -13,7 +13,7 @@ Se encarga de realizar la conexión con la base de datos PostgreSQL mediante `ps
 
 `ejecutar_archivo_sql`: Lee un archivo `.sql` en UTF-8 desde la ruta indicada y ejecuta su contenido dentro de una conexión gestionada.
 
-`init_db`: Inicializa el esquema y las tablas base ejecutando `schema.sql` desde el directorio configurado en `settings.SQL_DIR`.
+`init_db`: Inicializa el esquema y las tablas base ejecutando `schema.sql` desde el directorio configurado en `settings.DATOS_DIR`.
 
 
 ㅤㅤ
