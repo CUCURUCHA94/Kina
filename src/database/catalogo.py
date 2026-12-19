@@ -491,6 +491,43 @@ def insertar_alias(id_producto: int, alias: str,
 
 
 #----| Buscar producto por alias
+def buscar_producto_por_alias_verificado(
+        alias: str) -> Optional[Dict[str, Any]]:
+    """Busca un alias genérico verificado que apunte a un solo producto.
+
+    Args:
+        alias: Texto exacto del alias a buscar.
+    Returns:
+        Diccionario con el producto y alias, o None si no es inequívoco.
+    """
+    sql = """
+        SELECT ap.id_producto, p.nombre_estandar, ap.id_alias,
+               ap.verificado, ap.confianza
+        FROM kina.Alias_Productos AS ap
+        JOIN kina.Productos AS p ON p.id_producto = ap.id_producto
+        WHERE ap.alias = %s AND ap.id_establecimiento IS NULL;
+    """
+    try:
+        with _obtener_cursor() as cur:
+            cur.execute(sql, (alias,))
+            filas = cur.fetchall()
+            productos = {fila[0] for fila in filas}
+            verificadas = [fila for fila in filas if fila[3] is True]
+            if len(productos) != 1 or not verificadas:
+                return None
+            fila = min(verificadas, key=lambda elemento: elemento[2])
+            return {
+                'id_producto': fila[0],
+                'nombre_estandar': fila[1],
+                'id_alias': fila[2],
+            }
+    except Exception as e:
+        logger.error(
+            '[CATALOGO] --> Error al buscar alias verificado: %s', e)
+        raise
+
+
+#----| Buscar producto por alias
 def buscar_producto_por_alias(
         alias: str,
         id_establecimiento: Optional[int]) -> Optional[Tuple[int, int]]:

@@ -7,8 +7,8 @@ import json
 from typing import Any, Dict, List, Optional, Tuple
 #--| Mis imports
 from src.database.catalogo import (
-    buscar_producto_por_alias,
-    listar_productos_similares,
+    buscar_producto_por_alias_verificado,
+    listar_productos,
 )
 from src.database.conexdb import gestionar_conexion
 from src.ia.cliente import llamar_groq
@@ -55,30 +55,22 @@ def interpretar_consulta(texto: str) -> Dict[str, Optional[str]]:
 
 #----| Resolver producto
 def resolver_producto(texto: str) -> Optional[Dict[str, Any]]:
-    """Resuelve primero por alias exacto y después mediante similitudes."""
+    """Resuelve por alias genérico verificado o nombre estándar exacto."""
     if not isinstance(texto, str) or not texto.strip():
         return None
     nombre = normalizar_texto(texto)
-    coincidencia: Optional[Tuple[int, int]] = buscar_producto_por_alias(
-        nombre, None,
-    )
+    coincidencia = buscar_producto_por_alias_verificado(nombre)
     if coincidencia is not None:
-        return {
-            'id_producto': coincidencia[0],
-            'id_alias': coincidencia[1],
-        }
+        return coincidencia
 
-    similares = listar_productos_similares(nombre, limite=5)
+    productos = listar_productos()
     exactos = [
-        fila for fila in similares
+        fila for fila in productos
         if normalizar_texto(str(fila.get('nombre_estandar') or '')) == nombre
     ]
-    candidato = exactos[0] if exactos else (
-        similares[0] if len(similares) == 1 else None
-    )
-    if candidato is None:
+    if len(exactos) != 1:
         return None
-    return dict(candidato, id_alias=None)
+    return dict(exactos[0], id_alias=None)
 
 
 #----| Ranking precio por base
@@ -170,9 +162,13 @@ def responder_consulta(texto: str) -> str:
         return 'No he podido identificar el producto de la consulta.'
     resultado_producto = resolver_producto(producto)
     if resultado_producto is None:
-        return f'No encuentro el producto «{producto}» en el catálogo.'
+        return (
+            f'No puedo identificar con seguridad «{producto}» '
+            'en el catálogo.'
+        )
 
     id_producto = resultado_producto['id_producto']
+    nombre_estandar = resultado_producto['nombre_estandar']
     establecimiento = consulta.get('establecimiento')
     if establecimiento:
         ranking = _consultar_ranking(id_producto, None)
@@ -195,5 +191,8 @@ def responder_consulta(texto: str) -> str:
     if sin_medida:
         lineas.append(f'{sin_medida} compras sin peso no incluidas')
     if not lineas:
-        return f'No hay precios disponibles para «{producto}».'
-    return '\n'.join(lineas)
+        return (
+            f'Producto: {nombre_estandar}\n'
+            f'No hay precios disponibles para «{nombre_estandar}».'
+        )
+    return f'Producto: {nombre_estandar}\n' + '\n'.join(lineas)

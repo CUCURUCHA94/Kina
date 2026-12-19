@@ -48,20 +48,33 @@ class CursorAliasBaja:
     def __init__(self):
         self.sql = ''
         self.parametros = ()
+        self.filas = []
 
     def execute(self, sql, parametros=None):
         self.sql = sql
         self.parametros = parametros or ()
 
-    def fetchone(self):
+    def fetchall(self):
         if (
-            'WHERE alias = %s AND id_establecimiento = %s' in self.sql
-            and self.parametros == ('harina economica', None)
-            and self.confianza < 0.5
-            and 'confianza' not in self.sql.lower()
+            'ap.id_establecimiento IS NULL' in self.sql
+            and self.parametros == ('harina economica',)
         ):
-            return (7, 12)
-        return None
+            return [(7, 'Harina económica', 12, False, self.confianza)]
+        return []
+
+
+class CursorAliasVerificado:
+    def __init__(self, filas):
+        self.filas = filas
+        self.sql = ''
+        self.parametros = ()
+
+    def execute(self, sql, parametros=None):
+        self.sql = sql
+        self.parametros = parametros or ()
+
+    def fetchall(self):
+        return self.filas
 
 
 @contextmanager
@@ -81,30 +94,140 @@ def cursor_falso(cursor):
 
 def test_resolver_producto_usa_alias_exacto_normalizado():
     with (
-        patch.object(precios, 'buscar_producto_por_alias', return_value=(7, 12)) as buscar,
-        patch.object(precios, 'listar_productos_similares') as similares,
+        patch.object(
+            precios, 'buscar_producto_por_alias_verificado',
+            return_value={
+                'id_producto': 7,
+                'id_alias': 12,
+                'nombre_estandar': 'Harina de trigo',
+            },
+        ) as buscar,
+        patch.object(precios, 'listar_productos') as productos,
     ):
         resultado = precios.resolver_producto('  HARÍNA!! ')
 
-    assert resultado == {'id_producto': 7, 'id_alias': 12}
-    buscar.assert_called_once_with('harina', None)
-    similares.assert_not_called()
+    assert resultado == {
+        'id_producto': 7,
+        'id_alias': 12,
+        'nombre_estandar': 'Harina de trigo',
+    }
+    buscar.assert_called_once_with('harina')
+    productos.assert_not_called()
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason='La búsqueda de alias no filtra por confianza y acepta coincidencias débiles.',
-)
-def test_resolver_producto_no_acepta_alias_con_confianza_baja():
-    # Una fila con confianza 0.2 no debería resolverse como alias exacto.
+def test_alias_generico_no_verificado_no_resuelve_por_si_solo():
     cursor = CursorAliasBaja()
     with (
         patch.object(catalogo, '_obtener_cursor', lambda: cursor_falso(cursor)),
-        patch.object(precios, 'listar_productos_similares', return_value=[]),
+        patch.object(precios, 'listar_productos', return_value=[]),
     ):
         resultado = precios.resolver_producto('harina económica')
 
     assert resultado is None
+    assert 'ap.id_establecimiento IS NULL' in cursor.sql
+    assert cursor.parametros == ('harina economica',)
+
+
+def test_nombre_estandar_normalizado_debe_ser_inequivoco():
+    productos = [
+        {'id_producto': 7, 'nombre_estandar': 'Harína', 'unidad_base': 'kg'},
+        {'id_producto': 8, 'nombre_estandar': 'Harina!', 'unidad_base': 'kg'},
+    ]
+    with (
+        patch.object(
+            precios, 'buscar_producto_por_alias_verificado', return_value=None,
+        ),
+        patch.object(precios, 'listar_productos', return_value=productos),
+    ):
+        resultado = precios.resolver_producto('HARINA')
+
+    assert resultado is None
+
+
+def test_nombre_estandar_normalizado_exacto_resuelve_producto():
+    productos = [{
+        'id_producto': 7,
+        'nombre_estandar': 'Café molido',
+        'unidad_base': 'kg',
+    }]
+    with (
+        patch.object(
+            precios, 'buscar_producto_por_alias_verificado', return_value=None,
+        ),
+        patch.object(precios, 'listar_productos', return_value=productos),
+    ):
+        resultado = precios.resolver_producto('CAFE MOLIDO!!')
+
+    assert resultado == {
+        'id_producto': 7,
+        'nombre_estandar': 'Café molido',
+        'unidad_base': 'kg',
+        'id_alias': None,
+    }
+
+
+def test_un_producto_parecido_no_resuelve_la_consulta():
+    productos = [{
+        'id_producto': 7,
+        'nombre_estandar': 'Harina integral',
+        'unidad_base': 'kg',
+    }]
+    with (
+        patch.object(
+            precios, 'buscar_producto_por_alias_verificado', return_value=None,
+        ),
+        patch.object(precios, 'listar_productos', return_value=productos),
+    ):
+        resultado = precios.resolver_producto('harina de trigo')
+
+    assert resultado is None
+
+
+def test_alias_generico_verificado_ambiguo_no_resuelve_producto():
+    cursor = CursorAliasVerificado([
+        (7, 'Harina de trigo', 12, True, 0.8),
+        (8, 'Harina integral', 13, True, 0.8),
+    ])
+    with (
+        patch.object(catalogo, '_obtener_cursor', lambda: cursor_falso(cursor)),
+        patch.object(precios, 'listar_productos', return_value=[]),
+    ):
+        resultado = precios.resolver_producto('harina económica')
+
+    assert resultado is None
+    assert 'ap.id_establecimiento IS NULL' in cursor.sql
+
+
+def test_alias_generico_verificado_muestra_nombre_estandar_de_base():
+    cursor = CursorAliasVerificado([
+        (7, 'Harina de trigo', 12, True, 0.2),
+    ])
+    ranking = [{
+        'establecimiento': 'Tienda',
+        'precio_por_base': 1.25,
+        'unidad_base': 'kg',
+        'fecha_hora': datetime(2026, 5, 3),
+    }]
+    with (
+        patch.object(catalogo, '_obtener_cursor', lambda: cursor_falso(cursor)),
+        patch.object(
+            precios, 'interpretar_consulta',
+            return_value={
+                'producto': 'harina económica',
+                'establecimiento': None,
+            },
+        ),
+        patch.object(precios, 'listar_productos') as productos,
+        patch.object(precios, 'ranking_precio_por_base', return_value=ranking),
+        patch.object(precios, 'contar_sin_medida', return_value=0),
+    ):
+        respuesta = precios.responder_consulta('precio harina económica')
+
+    assert respuesta.startswith('Producto: Harina de trigo\n')
+    assert 'Producto: harina económica' not in respuesta
+    assert '1 · Tienda · 1,25 €/kg · 3 may' in respuesta
+    assert 'ap.id_establecimiento IS NULL' in cursor.sql
+    productos.assert_not_called()
 
 
 def test_responder_consulta_informa_compras_sin_medida():
@@ -117,12 +240,17 @@ def test_responder_consulta_informa_compras_sin_medida():
         ),
         patch.object(
             precios, 'resolver_producto',
-            return_value={'id_producto': 7, 'id_alias': None},
+            return_value={
+                'id_producto': 7,
+                'id_alias': None,
+                'nombre_estandar': 'Harina de trigo',
+            },
         ),
     ):
         respuesta = precios.responder_consulta('precio harina')
 
     assert respuesta == (
+        'Producto: Harina de trigo\n'
         '1 · Tienda · 1,25 €/kg · 3 may\n'
         '3 compras sin peso no incluidas'
     )
