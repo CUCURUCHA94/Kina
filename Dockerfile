@@ -16,5 +16,5 @@ COPY config/ ./config/
 COPY src/ ./src/
 COPY datos/ ./datos/
 
-# Arranque: como modulo desde la raiz del proyecto.
-CMD ["python", "-m", "src.main"]
+# Inicializa una base vacía y arranca el bot solo si la preparación termina bien.
+CMD ["sh", "-c", "python -m src.database.aplicar_schema --si-vacia && exec python -m src.main"]

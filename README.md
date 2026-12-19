@@ -37,11 +37,20 @@ python -m src.database.aplicar_schema --sin-diccionario
 
 ## Preparar e iniciar con Docker Compose
 
-Con PostgreSQL y la base de datos ya creados, prepara primero el esquema y el diccionario, y después arranca el bot:
+Antes del primer arranque, crea la base de datos de aplicación en PostgreSQL y configura explícitamente `DB_HOST` y `DB_NAME` en `.env`, junto con el usuario y la contraseña. Kina no crea bases de datos y el arranque automático rechaza `postgres`, `template0` y `template1`.
+
+```powershell
+docker compose up -d --build
+```
+
+El primer arranque inicializa una base completamente vacía con `datos/schema.sql` y carga `datos/diccionario_alias.csv` si existe. La inicialización se ejecuta en una transacción; si falla, se revierte y el bot no arranca. En los reinicios normales se comprueba que estén presentes los esquemas, tablas, vistas y columnas requeridos, y se omiten tanto el SQL como la semilla.
+
+Si la comprobación encuentra un esquema parcial, incompatible o ajeno, el contenedor muestra el impedimento y se detiene sin modificar la base. No se realizan migraciones, reparaciones ni borrados automáticos. Detén el arranque, haz una copia de seguridad e inspecciona el catálogo; después restaura una base vacía conocida o resuelve el estado manualmente antes de volver a iniciar.
+
+El CMD del contenedor puede sobrescribirse. Para ejecutar manualmente el preparador con el comportamiento actual:
 
 ```powershell
 docker compose run --rm --build kina python -m src.database.aplicar_schema
-docker compose up -d --build
 ```
 
 Para seguir los logs:

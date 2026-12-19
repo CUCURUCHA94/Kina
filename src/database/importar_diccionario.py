@@ -335,8 +335,14 @@ def _importar_fila(
 
 
 #----| Importar el diccionario inicial
-def importar_diccionario() -> ResumenImportacion:
+def importar_diccionario(
+        cursor: Optional[Any] = None,
+        registrar: bool = True) -> ResumenImportacion:
     """Valida e importa la semilla de datos/diccionario_alias.csv.
+
+    Args:
+        cursor: Cursor transaccional opcional para reutilizar una conexión.
+        registrar: Indica si se registra el resumen de importación.
 
     Returns:
         ResumenImportacion: Resultado resumido de la carga.
@@ -345,25 +351,35 @@ def importar_diccionario() -> ResumenImportacion:
     filas = _leer_diccionario(ruta)
     if filas is None:
         resumen = ResumenImportacion(False, 0, 0, 0)
-        _registrar_resumen(ruta, resumen)
+        if registrar:
+            _registrar_resumen(ruta, resumen)
         return resumen
 
-    anadidos = 0
-    existentes = 0
-    conflictos = 0
-    with gestionar_conexion() as conexion:
-        with conexion.cursor() as cursor:
-            for fila in filas:
-                resultado = _importar_fila(cursor, fila)
-                if resultado == 'anadido':
-                    anadidos += 1
-                elif resultado == 'existente':
-                    existentes += 1
-                else:
-                    conflictos += 1
+    def importar_filas(cursor_importacion: Any) -> tuple[int, int, int]:
+        anadidos = 0
+        existentes = 0
+        conflictos = 0
+        for fila in filas:
+            resultado = _importar_fila(cursor_importacion, fila)
+            if resultado == 'anadido':
+                anadidos += 1
+            elif resultado == 'existente':
+                existentes += 1
+            else:
+                conflictos += 1
+        return anadidos, existentes, conflictos
+
+    if cursor is None:
+        with gestionar_conexion() as conexion:
+            with conexion.cursor() as cursor_importacion:
+                anadidos, existentes, conflictos = importar_filas(
+                    cursor_importacion)
+    else:
+        anadidos, existentes, conflictos = importar_filas(cursor)
 
     resumen = ResumenImportacion(True, anadidos, existentes, conflictos)
-    _registrar_resumen(ruta, resumen)
+    if registrar:
+        _registrar_resumen(ruta, resumen)
     return resumen
 
 
