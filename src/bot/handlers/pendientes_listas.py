@@ -203,7 +203,7 @@ async def _mostrar_tarjeta_sin_medida(
         )])
     botones.extend([
         [InlineKeyboardButton(
-            '🗑 Descartar', callback_data=f'sm:skip:{id_linea}',
+            '🗑 Descartar (no volver a pedir)', callback_data=f'sm:skip:{id_linea}',
         )],
         [
             InlineKeyboardButton('🏠 Menú', callback_data='m:home'),

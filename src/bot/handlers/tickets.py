@@ -244,8 +244,12 @@ async def cmd_cancelar(
     user_data = _obtener_user_data(context)
     user_data.pop('pendientes_revision', None)
     user_data.pop('compra_manual', None)
-    user_data.pop('medida_actual', None)
-    await update.message.reply_text('Cancelado')
+    medida_cancelada = user_data.pop('medida_actual', None) is not None
+    await update.message.reply_text(
+        'Entrada cancelada. Puedes retomarla en /pendientes → Sin medida, '
+        'sin reenviar el ticket.'
+        if medida_cancelada else 'Cancelado'
+    )
 
 
 #----| Clasificar las líneas pendientes

@@ -92,10 +92,11 @@ def _teclado_medidas(
             )])
         botones.append([
             InlineKeyboardButton(
-                'Nuevo', callback_data=f'med:new:{id_transaccion}:{id_linea}',
+                'Introducir medida',
+                callback_data=f'med:new:{id_transaccion}:{id_linea}',
             ),
             InlineKeyboardButton(
-                'Sin peso',
+                'Dejar para luego',
                 callback_data=f'med:none:{id_transaccion}:{id_linea}',
             ),
         ])
@@ -136,6 +137,8 @@ async def _mostrar_pagina_medidas(
     lineas_pagina = lineas[pagina * 5:(pagina + 1) * 5]
     if not lineas_pagina:
         texto = 'No quedan líneas pendientes de medida.'
+        if nota:
+            texto = f'{texto}\n\n{nota}'
         teclado = None
     else:
         texto = '\n'.join(
@@ -369,13 +372,42 @@ async def _manejar_callback_medida(
         context: ContextTypes.DEFAULT_TYPE,
         partes: list[str]) -> None:
     user_data = _obtener_user_data(context)
+    if len(partes) == 4 and partes[1] == 'cancel':
+        id_transaccion = int(partes[2])
+        id_linea = int(partes[3])
+        estado = user_data.get('medida_actual', {})
+        if (_estado_caducado(estado)
+                or estado.get('id_linea') != id_linea
+                or estado.get('id_transaccion') != id_transaccion
+                or estado.get('stage') not in ('await_quantity', 'await_unit')):
+            user_data.pop('medida_actual', None)
+            await query.answer(
+                'Entrada caducada. Puedes retomarla en '
+                '/pendientes → Sin medida.',
+                show_alert=True,
+            )
+            return
+        user_data.pop('medida_actual', None)
+        await query.answer()
+        await _mostrar_pagina_medidas(
+            query,
+            id_transaccion,
+            int(estado.get('pagina', 0)),
+            user_data,
+            nota=(
+                'Entrada cancelada. Puedes retomarla en '
+                '/pendientes → Sin medida.'
+            ),
+        )
+        return
     if len(partes) > 2 and partes[1] == 'page':
         id_transaccion, pagina = int(partes[2]), int(partes[3])
         estado_pagina = user_data.get(f'medidas:{id_transaccion}', {})
         if _estado_caducado(estado_pagina):
             user_data.pop(f'medidas:{id_transaccion}', None)
             await query.answer(
-                'Esta lista caducó. Procesa de nuevo el ticket.',
+                'Esta lista caducó. Puedes retomar la medida en '
+                '/pendientes → Sin medida.',
                 show_alert=True,
             )
             return
@@ -393,8 +425,11 @@ async def _manejar_callback_medida(
                 or estado.get('id_transaccion') != id_transaccion
                 or estado.get('stage') != 'await_unit'):
             user_data.pop('medida_actual', None)
-            await query.answer('Estado caducado. Solicita la medida de nuevo.',
-                               show_alert=True)
+            await query.answer(
+                'Entrada caducada. Puedes retomarla en '
+                '/pendientes → Sin medida.',
+                show_alert=True,
+            )
             return
         unidad = partes[4] if len(partes) == 5 else ''
         if unidad not in ('kg', 'l', 'ud'):
@@ -443,9 +478,18 @@ async def _manejar_callback_medida(
         await query.answer('La línea ya no está pendiente.', show_alert=True)
         return
     if accion == 'new':
+        fila = await asyncio.to_thread(obtener_linea_sin_medida, id_linea)
+        if fila is None:
+            await query.answer('La línea ya no está pendiente.', show_alert=True)
+            return
         estado = {
             'id_transaccion': id_transaccion,
             'id_linea': id_linea,
+            'nombre_producto': (
+                fila.get('nombre_producto')
+                or fila.get('nombre_original_ticket')
+                or 'producto'
+            ),
             'pagina': int(estado_pagina.get('pagina', 0)),
             'stage': 'await_quantity',
             'expira_en': time.time() + CADUCIDAD_ESTADO_SEGUNDOS,
@@ -454,8 +498,19 @@ async def _manejar_callback_medida(
         }
         user_data['medida_actual'] = estado
         await query.answer()
+        teclado_cancelar = InlineKeyboardMarkup([[
+            InlineKeyboardButton(
+                'Cancelar',
+                callback_data=f'med:cancel:{id_transaccion}:{id_linea}',
+            ),
+        ]])
         await _editar_mensaje_seguro(
-            query, 'Escribe el peso o cantidad de la línea:',
+            query,
+            f"¿Qué cantidad compraste de {estado['nombre_producto']}? "
+            'La usaré para calcular su precio por unidad (por ejemplo, '
+            'por kilo). Si compraste medio kilo, escribe 0,5 y después '
+            'elige kg.',
+            teclado_cancelar,
         )
         return
     if accion == 'prev':
@@ -491,7 +546,10 @@ async def _manejar_callback_medida(
             id_transaccion,
             int(estado_pagina.get('pagina', 0)),
             user_data,
-            nota='Se deja la línea sin peso.',
+            nota=(
+                'Medida aplazada. Puedes retomarla en '
+                '/pendientes → Sin medida.'
+            ),
         )
         return
     await query.answer('Acción no disponible.', show_alert=True)
@@ -528,6 +586,11 @@ async def _manejar_callback_sin_medida(
             return
         user_data['medida_actual'] = {
             'id_linea': id_linea,
+            'nombre_producto': (
+                fila.get('nombre_producto')
+                or fila.get('nombre_original_ticket')
+                or 'producto'
+            ),
             'pagina': pagina,
             'stage': 'await_quantity',
             'origen': 'sin_medida',
@@ -537,7 +600,38 @@ async def _manejar_callback_sin_medida(
         }
         await query.answer()
         await _editar_mensaje_seguro(
-            query, 'Escribe el peso o cantidad de la línea:',
+            query,
+            '¿Qué cantidad compraste de '
+            f"{user_data['medida_actual']['nombre_producto']}? "
+            'La usaré para calcular su precio por unidad (por ejemplo, '
+            'por kilo). Si compraste medio kilo, escribe 0,5 y después '
+            'elige kg.',
+            InlineKeyboardMarkup([[
+                InlineKeyboardButton(
+                    'Cancelar', callback_data=f'sm:cancel:{id_linea}',
+                ),
+            ]]),
+        )
+        return
+    if accion == 'cancel':
+        estado = user_data.get('medida_actual', {})
+        if (_estado_caducado(estado)
+                or estado.get('origen') != 'sin_medida'
+                or estado.get('stage') not in ('await_quantity', 'await_unit')
+                or int(estado.get('id_linea', -1)) != id_linea):
+            user_data.pop('medida_actual', None)
+            await query.answer(
+                'Entrada caducada. Puedes retomarla en '
+                '/pendientes → Sin medida.',
+                show_alert=True,
+            )
+            return
+        user_data.pop('medida_actual', None)
+        await query.answer()
+        await _mostrar_tarjeta_sin_medida(
+            query, id_linea, int(estado.get('pagina', pagina)),
+            'Entrada cancelada. Puedes retomarla en '
+            '/pendientes → Sin medida.',
         )
         return
     if accion == 'unit':
@@ -598,7 +692,32 @@ async def _manejar_callback_sin_medida(
             )
         return
     if accion == 'skip':
-        await asyncio.to_thread(descartar_medida_linea, id_linea)
+        await query.answer()
+        await _editar_mensaje_seguro(
+            query,
+            '¿Dejar de pedir esta medida? La línea no se calculará.',
+            InlineKeyboardMarkup([
+                [InlineKeyboardButton(
+                    'Sí, dejar de pedirla',
+                    callback_data=f'sm:skipyes:{id_linea}',
+                )],
+                [InlineKeyboardButton(
+                    'Cancelar', callback_data=f'sm:line:{id_linea}',
+                )],
+            ]),
+        )
+        return
+    if accion == 'skipyes':
+        resultado = await asyncio.to_thread(
+            descartar_medida_linea, id_linea,
+        )
+        if not resultado:
+            await query.answer(
+                'No se pudo dejar de pedir la medida.',
+                show_alert=True,
+            )
+            await _mostrar_lista_sin_medida(query, context, pagina)
+            return
         await query.answer()
         await _mostrar_lista_sin_medida(query, context, pagina)
         return

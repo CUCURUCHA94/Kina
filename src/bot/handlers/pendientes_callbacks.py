@@ -16,6 +16,7 @@ from src.servicios.pendientes import reasignar_alias, crear_producto_revision
 from src.servicios.revision import (
     listar_productos_similares,
     listar_categorias,
+    crear_categoria,
     actualizar_unidad_producto,
     obtener_detalle_pendiente,
     actualizar_categoria_producto,
@@ -354,7 +355,7 @@ async def manejar_callback_pendientes(
             ]
             botones.extend([
                 [InlineKeyboardButton(
-                    'Escribir otro', callback_data='prod:other',
+                    'Crear producto nuevo', callback_data='prod:other',
                 )],
                 [InlineKeyboardButton(
                     '‹ Volver', callback_data='d:back',
@@ -482,10 +483,25 @@ async def manejar_callback_pendientes(
                 )
                 return
             if estado.get('stage') == 'new_unit':
+                if unidad not in ('kg', 'l', 'ud'):
+                    await _editar_mensaje_seguro(
+                        query, 'Selecciona una unidad válida.',
+                    )
+                    return
+                id_categoria = estado.get('id_categoria')
+                if id_categoria is None:
+                    nombre_categoria = estado.get('nombre_categoria')
+                    if not nombre_categoria:
+                        raise RuntimeError(
+                            'No hay una categoría para el nuevo producto',
+                        )
+                    id_categoria, _creada = await asyncio.to_thread(
+                        crear_categoria, nombre_categoria,
+                    )
                 id_producto = await asyncio.to_thread(
                     crear_producto_revision,
                     estado['nombre_producto'],
-                    int(estado['id_categoria']),
+                    int(id_categoria),
                     unidad,
                 )
                 await asyncio.to_thread(
@@ -498,16 +514,38 @@ async def manejar_callback_pendientes(
                 )
                 return
         if dato.startswith('prod:'):
+            if estado.get('stage') == 'product_existing_confirm':
+                partes_prod = dato.split(':')
+                if (
+                    len(partes_prod) != 3
+                    or partes_prod[1] != 'existing'
+                    or int(partes_prod[2])
+                    != int(estado.get('id_producto_existente', -1))
+                ):
+                    await _editar_mensaje_seguro(
+                        query, 'Esta selección ya no está activa.',
+                    )
+                    return
+                await asyncio.to_thread(
+                    _reasignar_alias_y_recalcular,
+                    int(estado['id_item']),
+                    int(estado['id_producto_existente']),
+                )
+                await _mostrar_detalle_pendiente(
+                    query, context, 'alias', int(estado['id_item']),
+                    int(estado['pagina']),
+                )
+                return
             if estado.get('stage') != 'product_edit':
                 await _editar_mensaje_seguro(query, 'Esta selección ya no está activa.')
                 return
             seleccion: str = dato.split(':')[1]
             if seleccion == 'other':
-                estado['stage'] = 'await_merge_product_name'
+                estado['stage'] = 'await_product_name'
                 _renovar_estado(estado)
                 await _editar_mensaje_seguro(
                     query,
-                    'Escribe el nombre del producto destino:',
+                    'Escribe el nombre del producto nuevo:',
                     InlineKeyboardMarkup([[InlineKeyboardButton(
                         '‹ Volver', callback_data='d:back',
                     )]]),

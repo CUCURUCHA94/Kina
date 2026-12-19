@@ -42,9 +42,6 @@ from src.bot.handlers.common import (
 from src.bot.handlers.compra import (
     _mostrar_borrador_compra,
 )
-from src.bot.handlers.pendientes_callbacks import (
-    _reasignar_alias_y_recalcular,
-)
 from src.utils.logger import logger_personalizado
 
 
@@ -104,7 +101,8 @@ async def manejar_texto_producto(
         if _estado_caducado(medida):
             user_data.pop('medida_actual', None)
             await update.message.reply_text(
-                'Estado caducado. Solicita la medida de nuevo.'
+                'La entrada de medida caducó. Puedes retomarla en '
+                '/pendientes → Sin medida, sin reenviar el ticket.'
             )
             return
         if medida.get('stage') == 'await_quantity':
@@ -127,17 +125,29 @@ async def manejar_texto_producto(
                 unit_buttons = [InlineKeyboardButton(
                     unidad, callback_data=f'sm:unit:{id_linea}:{unidad}',
                 ) for unidad in ('kg', 'l', 'ud')]
+                cancel_button = InlineKeyboardButton(
+                    'Cancelar', callback_data=f'sm:cancel:{id_linea}',
+                )
             else:
                 id_transaccion = int(medida['id_transaccion'])
                 unit_buttons = [InlineKeyboardButton(
                     unidad,
                     callback_data=f'med:unit:{id_transaccion}:{id_linea}:{unidad}',
                 ) for unidad in ('kg', 'l', 'ud')]
+                cancel_button = InlineKeyboardButton(
+                    'Cancelar',
+                    callback_data=f'med:cancel:{id_transaccion}:{id_linea}',
+                )
             await _editar_mensaje_seguro(
                 context.bot,
-                f'Cantidad: {_formatear_cantidad(cantidad)}. '
+                f"Producto: {medida.get('nombre_producto', 'producto')}\n"
+                f'Cantidad: {_formatear_cantidad(cantidad)}\n'
+                'La usaré para calcular su precio por unidad. '
                 'Selecciona la unidad:',
-                InlineKeyboardMarkup([unit_buttons]),
+                InlineKeyboardMarkup([
+                    unit_buttons,
+                    [cancel_button],
+                ]),
                 chat_id=medida['chat_id'],
                 message_id=medida['message_id'],
             )
@@ -249,16 +259,14 @@ async def manejar_texto_producto(
             )
             return
         try:
-            id_categoria, _creada = await asyncio.to_thread(
-                crear_categoria, texto_nombre,
-            )
             retorno = estado.pop('category_creation_return_stage', None)
             if retorno == 'new_category':
-                estado['id_categoria'] = id_categoria
+                estado['nombre_categoria'] = texto_nombre
                 estado['stage'] = 'new_unit'
                 _renovar_estado(estado)
                 await _editar_mensaje_revision(
-                    context, estado, 'Selecciona la unidad:',
+                    context, estado,
+                    'Selecciona la unidad. La categoría se creará al confirmar:',
                     InlineKeyboardMarkup([
                         [InlineKeyboardButton(
                             unidad, callback_data=f'unit:{unidad}',
@@ -267,6 +275,9 @@ async def manejar_texto_producto(
                     ]),
                 )
                 return
+            id_categoria, _creada = await asyncio.to_thread(
+                crear_categoria, texto_nombre,
+            )
             actualizada = await asyncio.to_thread(
                 actualizar_categoria_producto,
                 int(estado['id_producto']), id_categoria,
@@ -350,11 +361,27 @@ async def manejar_texto_producto(
             buscar_producto_revision, nombre_producto,
         )
         if id_producto is not None:
-            await asyncio.to_thread(
-                _reasignar_alias_y_recalcular,
-                int(estado['id_item']), id_producto,
+            detalle_existente = await asyncio.to_thread(
+                obtener_detalle_pendiente, 'producto', int(id_producto),
             )
-            await _mostrar_detalle_por_mensaje(context, estado)
+            if detalle_existente is None:
+                raise LookupError('No se encontró el producto existente')
+            estado['id_producto_existente'] = int(id_producto)
+            estado['stage'] = 'product_existing_confirm'
+            _renovar_estado(estado)
+            await _editar_mensaje_revision(
+                context,
+                estado,
+                f"Ya existe «{detalle_existente['nombre_estandar']}». "
+                '¿Quieres usarlo sin crear un duplicado?',
+                InlineKeyboardMarkup([
+                    [InlineKeyboardButton(
+                        'Usar producto existente',
+                        callback_data=f'prod:existing:{id_producto}',
+                    )],
+                    [InlineKeyboardButton('‹ Volver', callback_data='d:back')],
+                ]),
+            )
             return
         categorias = await asyncio.to_thread(listar_categorias)
         if not categorias:
