@@ -34,6 +34,7 @@ from src.bot.handler import (
 from src.bot.handlers.pendientes_callbacks import manejar_callback_pendientes
 from src.bot.handlers.pendientes_texto import manejar_texto_producto
 from src.bot.menu import (
+    cmd_buscar_producto,
     cmd_menu,
     cmd_reintentar,
     manejar_callback_menu,
@@ -84,6 +85,7 @@ async def post_init(aplicacion: Application) -> None:
     await aplicacion.bot.set_my_commands([
         BotCommand('gasto', 'Gasto mensual (por defecto 6 meses)'),
         BotCommand('precio', 'Consultar el precio de un producto'),
+        BotCommand('buscar_producto', 'Buscar un producto del catálogo'),
         BotCommand('pendientes', 'Ver Alias o Productos pendientes'),
         BotCommand('compra', 'Registrar una compra manual'),
         BotCommand('reintentar', 'Reintentar tickets pendientes'),
@@ -111,6 +113,9 @@ def main() -> None:
     aplicacion.add_handler(CommandHandler('cancelar', cmd_cancelar))
     aplicacion.add_handler(CommandHandler('compra', cmd_compra))
     aplicacion.add_handler(CommandHandler('precio', cmd_precio))
+    aplicacion.add_handler(
+        CommandHandler('buscar_producto', cmd_buscar_producto),
+    )
     aplicacion.add_handler(CommandHandler('clasificar', cmd_clasificar))
     aplicacion.add_handler(CommandHandler('revisar', cmd_revisar))
     aplicacion.add_handler(CommandHandler('pendientes', cmd_pendientes))

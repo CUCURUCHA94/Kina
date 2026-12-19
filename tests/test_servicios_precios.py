@@ -258,6 +258,43 @@ def test_responder_consulta_informa_compras_sin_medida():
     assert cursor.consultas[1][1] == (7,)
 
 
+def test_precio_mas_barato_filtra_tienda_y_unidad_antes_del_minimo():
+    filas = [
+        {
+            'establecimiento': None,
+            'precio_por_base': 0.1,
+            'unidad_base': 'kg',
+        },
+        {
+            'establecimiento': 'Tienda con otra unidad',
+            'precio_por_base': 0.2,
+            'unidad_base': 'l',
+        },
+        {
+            'establecimiento': ' ',
+            'precio_por_base': 0.3,
+            'unidad_base': 'kg',
+        },
+        {
+            'establecimiento': 'Tienda cara',
+            'precio_por_base': 4,
+            'unidad_base': 'kg',
+        },
+        {
+            'establecimiento': 'Tienda barata',
+            'precio_por_base': 2,
+            'unidad_base': 'kg',
+        },
+    ]
+    with patch.object(
+            precios, 'ranking_precio_por_base',
+            return_value=filas) as ranking:
+        resultado = precios.precio_mas_barato_por_base(9, 'kg')
+
+    ranking.assert_called_once_with(9, limite=None)
+    assert resultado == filas[-1]
+
+
 @pytest.mark.parametrize(
     ('unidad_entrada', 'unidad_base_producto', 'cantidad', 'esperada', 'precio_base'),
     [

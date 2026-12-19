@@ -4,7 +4,12 @@
 #--| Librerias Python
 import time
 #--| Terceros
-from telegram import Message, InlineKeyboardButton, Update
+from telegram import (
+    InlineKeyboardButton,
+    InlineKeyboardMarkup,
+    Message,
+    Update,
+)
 from telegram.ext import ContextTypes
 #--| Mis imports
 from config.settings import settings
@@ -16,6 +21,11 @@ from src.bot.menu_handlers.shared import (
     _editar,
     _teclado_principal,
     _teclado_volver_menu,
+)
+from src.bot.menu_handlers.texto import (
+    _iniciar_busqueda_producto,
+    cmd_buscar_producto,
+    manejar_callback_busqueda,
 )
 from src.bot.menu_handlers.estadisticas import (
     _ejecutar_informe,
@@ -32,6 +42,18 @@ from src.bot.handlers.tickets import (
     reintentar_pendientes_job,
 )
 
+
+
+#----| Construir el teclado de estadísticas
+def _teclado_estadisticas() -> InlineKeyboardMarkup:
+    return _teclado_volver_menu([
+        [InlineKeyboardButton('Gasto mensual', callback_data='m:expense')],
+        [InlineKeyboardButton('Por categoría', callback_data='m:category')],
+        [InlineKeyboardButton(
+            'Por establecimiento', callback_data='m:store',
+        )],
+        [InlineKeyboardButton('💸 Más barato', callback_data='m:price')],
+    ])
 
 
 #----| Mostrar el menú principal
@@ -71,25 +93,40 @@ async def manejar_callback_menu(
             or update.effective_user.id != settings.TELEGRAM_USER_ID):
         await query.answer()
         return
-    await query.answer()
     dato = query.data or ''
+    if dato.startswith('m:busqueda:'):
+        try:
+            origen = await manejar_callback_busqueda(query, context, dato)
+            if origen == 'estadisticas':
+                await _editar(
+                    query, 'Estadísticas:', _teclado_estadisticas(),
+                )
+            elif origen == 'comando':
+                await _editar(
+                    query, 'Búsqueda cancelada.', _teclado_volver_menu([]),
+                )
+        except Exception:
+            logger.exception('Error al ejecutar un botón de búsqueda')
+            await _editar(
+                query,
+                'No se pudo completar la búsqueda.',
+                _teclado_volver_menu([]),
+            )
+        return
+    await query.answer()
     #Así se descartan estados de submenús anteriores al abrir otra opción.
     if context.user_data is not None and dato not in ('m:price', 'm:compra'):
         context.user_data.pop('menu_precio', None)
         context.user_data.pop('menu_productos', None)
         context.user_data.pop('menu_compra', None)
+        context.user_data.pop('menu_busqueda_producto', None)
     mensaje = query.message if isinstance(query.message, Message) else None
     try:
         if dato == 'm:home':
             await _editar(query, 'Menú principal:', _teclado_principal())
             return
         if dato == 'm:stats':
-            await _editar(query, 'Estadísticas:', _teclado_volver_menu([
-                [InlineKeyboardButton('Gasto mensual', callback_data='m:expense')],
-                [InlineKeyboardButton('Por categoría', callback_data='m:category')],
-                [InlineKeyboardButton('Por establecimiento', callback_data='m:store')],
-                [InlineKeyboardButton('Precio de un producto', callback_data='m:price')],
-            ]))
+            await _editar(query, 'Estadísticas:', _teclado_estadisticas())
             return
         if dato == 'm:verify':
             await _editar(query, '¿Qué pendientes quieres revisar?', _teclado_volver_menu([
@@ -129,15 +166,7 @@ async def manejar_callback_menu(
             await abrir_pendientes(query, tipo, 0)
             return
         if dato == 'm:price':
-            if context.user_data is not None and mensaje is not None:
-                context.user_data.pop('menu_productos', None)
-                context.user_data['menu_precio'] = {
-                    'expira_en': time.time() + CADUCIDAD_MENU_SEGUNDOS,
-                    'chat_id': mensaje.chat_id,
-                    'message_id': mensaje.message_id,
-                }
-            await _editar(query, 'Escribe el nombre del producto para consultar su precio:',
-                            _teclado_volver_menu([]))
+            await _iniciar_busqueda_producto(query, context, 'barato')
             return
         if dato == 'm:classify':
             texto = await _clasificar_y_resumir()

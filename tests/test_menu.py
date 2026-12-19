@@ -1,5 +1,6 @@
 import asyncio
 import time
+from datetime import datetime
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, patch
@@ -144,6 +145,7 @@ def test_submenu_estadisticas_incluye_opciones_y_boton_menu():
     assert [fila[0].callback_data for fila in botones] == [
         'm:expense', 'm:category', 'm:store', 'm:price', 'm:home',
     ]
+    assert botones[3][0].text == '💸 Más barato'
 
 
 def test_verificacion_abre_la_lista_con_tipo_seleccionado():
@@ -172,23 +174,239 @@ def test_clasificar_reutiliza_el_resumen_del_comando():
     assert query.edit_message_text.await_args.kwargs['reply_markup'].inline_keyboard[0][0].callback_data == 'm:home'
 
 
-def test_precio_del_menu_reutiliza_consulta_y_vuelve_al_menu():
-    estado = {
-        'expira_en': time.time() + 300, 'chat_id': 10, 'message_id': 20,
-    }
-    context = fake(
-        user_data={'menu_precio': estado},
-        bot=fake(edit_message_text=AsyncMock()),
-    )
+def test_mas_barato_del_menu_muestra_coincidencias_seleccionables():
+    update_callback_menu, query = update_callback('m:price')
+    context = fake(user_data={}, bot=fake(edit_message_text=AsyncMock()))
+    ejecutar(menu.manejar_callback_menu(update_callback_menu, context))
+
     update = fake(
         effective_user=fake(id=settings.TELEGRAM_USER_ID),
-        message=fake(text='Leche'),
+        message=fake(text='Leche', chat_id=10),
     )
-    with patch.object(texto, '_consultar_precio',
-               AsyncMock(return_value='Precio encontrado')) as precio:
+    productos = [{
+        'id_producto': 45,
+        'nombre_estandar': 'Leche entera',
+        'unidad_base': 'l',
+    }]
+    with patch.object(
+            texto, 'listar_productos_similares',
+            return_value=productos) as buscar:
         ejecutar(menu.manejar_texto_menu(update, context))
-    precio.assert_awaited_once_with('Leche')
+    buscar.assert_called_once_with('Leche', 5)
+    assert query.edit_message_text.await_args.args[0].startswith('Escribe')
     args = context.bot.edit_message_text.await_args.kwargs
-    assert args['text'] == 'Precio encontrado'
-    assert args['reply_markup'].inline_keyboard[0][0].callback_data == 'm:home'
-    assert 'menu_precio' not in context.user_data
+    assert args['text'] == 'Selecciona el producto:'
+    assert len(args['reply_markup'].inline_keyboard) == 2
+    assert args['reply_markup'].inline_keyboard[0][0].text == 'Leche entera · l'
+    assert args['reply_markup'].inline_keyboard[-1][0].text == '⬅️ Volver'
+    assert context.user_data['menu_busqueda_producto']['etapa'] == 'resultados'
+
+
+def test_buscar_producto_con_argumento_busca_directamente():
+    mensaje_enviado = fake(chat_id=10, message_id=30)
+    update = fake(
+        effective_user=fake(id=settings.TELEGRAM_USER_ID),
+        message=fake(reply_text=AsyncMock(return_value=mensaje_enviado)),
+    )
+    context = fake(
+        args=['leche'],
+        user_data={},
+        bot=fake(edit_message_text=AsyncMock()),
+    )
+    with patch.object(
+            texto, 'listar_productos_similares',
+            return_value=[{
+                'id_producto': 8,
+                'nombre_estandar': 'Leche',
+                'unidad_base': 'l',
+            }]) as buscar:
+        ejecutar(texto.cmd_buscar_producto(update, context))
+
+    buscar.assert_called_once_with('leche', 5)
+    assert context.bot.edit_message_text.await_args.kwargs['text'] == (
+        'Selecciona el producto:'
+    )
+
+
+def test_busqueda_sin_resultados_permite_intentar_de_nuevo():
+    mensaje_enviado = fake(chat_id=10, message_id=30)
+    update_comando = fake(
+        effective_user=fake(id=settings.TELEGRAM_USER_ID),
+        message=fake(reply_text=AsyncMock(return_value=mensaje_enviado)),
+    )
+    context = fake(
+        args=[],
+        user_data={},
+        bot=fake(edit_message_text=AsyncMock()),
+    )
+    ejecutar(texto.cmd_buscar_producto(update_comando, context))
+    update_texto = fake(
+        effective_user=fake(id=settings.TELEGRAM_USER_ID),
+        message=fake(text='agua', chat_id=10, reply_text=AsyncMock()),
+    )
+    productos = [{
+        'id_producto': 9,
+        'nombre_estandar': 'Agua mineral',
+        'unidad_base': 'l',
+    }]
+    with patch.object(
+            texto, 'listar_productos_similares',
+            side_effect=[[], productos]) as buscar:
+        ejecutar(texto.manejar_texto_menu(update_texto, context))
+        primer_resultado = context.bot.edit_message_text.await_args.kwargs
+        assert 'Escribe otro nombre para buscar.' in primer_resultado['text']
+        assert context.user_data['menu_busqueda_producto']['etapa'] == 'esperando'
+
+        update_texto.message.text = 'agua mineral'
+        ejecutar(texto.manejar_texto_menu(update_texto, context))
+
+    assert buscar.call_count == 2
+    assert context.user_data['menu_busqueda_producto']['etapa'] == 'resultados'
+
+
+def test_busqueda_no_intercepta_texto_de_otro_flujo_activo():
+    update = fake(
+        effective_user=fake(id=settings.TELEGRAM_USER_ID),
+        message=fake(
+            text='producto',
+            chat_id=10,
+            reply_text=AsyncMock(),
+        ),
+    )
+    context = fake(
+        user_data={
+            'menu_busqueda_producto': {
+                'etapa': 'esperando',
+                'chat_id': 10,
+            },
+            'compra_manual': {'stage': 'await_field'},
+        },
+        bot=fake(edit_message_text=AsyncMock()),
+    )
+    with patch.object(texto, 'listar_productos_similares') as buscar:
+        ejecutar(texto.manejar_texto_menu(update, context))
+
+    buscar.assert_not_called()
+    update.message.reply_text.assert_not_awaited()
+    context.bot.edit_message_text.assert_not_awaited()
+
+
+def test_seleccion_simple_muestra_producto_y_unidad_guardados():
+    estado = {
+        'tipo': 'producto',
+        'origen': 'comando',
+        'etapa': 'resultados',
+        'token': 'token123',
+        'chat_id': 10,
+        'message_id': 20,
+        'expira_en': time.time() + 300,
+        'resultados': [{
+            'id_producto': 7,
+            'nombre_estandar': 'Leche entera',
+            'unidad_base': 'l',
+        }],
+    }
+    update, query = update_callback('m:busqueda:seleccionar:token123:7')
+    context = fake(user_data={'menu_busqueda_producto': estado})
+
+    ejecutar(menu.manejar_callback_menu(update, context))
+
+    query.edit_message_text.assert_awaited_once()
+    assert query.edit_message_text.await_args.args[0] == (
+        'Producto: Leche entera\nUnidad base: l'
+    )
+    assert query.edit_message_text.await_args.kwargs[
+        'reply_markup'
+    ].inline_keyboard[-1][0].text == '⬅️ Volver'
+
+
+def test_mas_barato_usa_el_id_elegido_y_muestra_el_precio():
+    estado = {
+        'tipo': 'barato',
+        'origen': 'estadisticas',
+        'etapa': 'resultados',
+        'token': 'token456',
+        'chat_id': 10,
+        'message_id': 20,
+        'expira_en': time.time() + 300,
+        'resultados': [
+            {
+                'id_producto': 7,
+                'nombre_estandar': 'Leche entera',
+                'unidad_base': 'l',
+            },
+            {
+                'id_producto': 9,
+                'nombre_estandar': 'Leche sin lactosa',
+                'unidad_base': 'l',
+            },
+        ],
+    }
+    update, query = update_callback(
+        'm:busqueda:seleccionar:token456:9')
+    context = fake(user_data={'menu_busqueda_producto': estado})
+    precio = {
+        'establecimiento': 'Tienda',
+        'precio_por_base': 1.25,
+        'fecha_hora': datetime(2026, 5, 3),
+    }
+    with patch.object(
+            texto, 'precio_mas_barato_por_base',
+            return_value=precio) as buscar:
+        ejecutar(menu.manejar_callback_menu(update, context))
+
+    buscar.assert_called_once_with(9, 'l')
+    respuesta = query.edit_message_text.await_args.args[0]
+    assert respuesta.startswith('Producto: Leche sin lactosa\n')
+    assert 'Tienda · 1,25 €/l · 3 may' in respuesta
+    assert 'no son ofertas actuales' in respuesta
+    assert query.edit_message_text.await_args.kwargs[
+        'reply_markup'
+    ].inline_keyboard[-1][0].text == '⬅️ Volver'
+
+
+def test_boton_de_busqueda_caducado_se_rechaza():
+    estado = {
+        'tipo': 'barato',
+        'etapa': 'resultados',
+        'token': 'expirado',
+        'chat_id': 10,
+        'message_id': 20,
+        'expira_en': time.time() - 1,
+        'resultados': [{'id_producto': 7}],
+    }
+    update, query = update_callback(
+        'm:busqueda:seleccionar:expirado:7')
+    context = fake(user_data={'menu_busqueda_producto': estado})
+
+    ejecutar(menu.manejar_callback_menu(update, context))
+
+    query.answer.assert_awaited_once_with(
+        'Esta búsqueda ha caducado.', show_alert=True,
+    )
+    query.edit_message_text.assert_not_awaited()
+    assert 'menu_busqueda_producto' not in context.user_data
+
+
+def test_boton_de_otra_busqueda_o_chat_se_rechaza():
+    estado = {
+        'tipo': 'barato',
+        'etapa': 'resultados',
+        'token': 'token789',
+        'chat_id': 10,
+        'message_id': 20,
+        'expira_en': time.time() + 300,
+        'resultados': [{'id_producto': 7}],
+    }
+    update, query = update_callback(
+        'm:busqueda:seleccionar:token789:7')
+    query.message.chat_id = 11
+    context = fake(user_data={'menu_busqueda_producto': estado})
+
+    ejecutar(menu.manejar_callback_menu(update, context))
+
+    query.answer.assert_awaited_once_with(
+        'Esta búsqueda ya no está disponible.', show_alert=True,
+    )
+    query.edit_message_text.assert_not_awaited()
+    assert context.user_data['menu_busqueda_producto'] is estado

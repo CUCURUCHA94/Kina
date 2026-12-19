@@ -3,6 +3,7 @@
 ## -- ## -- ## -- ## --| IMPORT|-- ## -- ## -- ## -- ##
 #--| Librerias Python
 from datetime import date, datetime
+from decimal import Decimal
 import json
 from typing import Any, Dict, List, Optional, Tuple
 #--| Mis imports
@@ -75,11 +76,36 @@ def resolver_producto(texto: str) -> Optional[Dict[str, Any]]:
 
 #----| Ranking precio por base
 def ranking_precio_por_base(
-        id_producto: int, limite: int = 5) -> List[Dict[str, Any]]:
+        id_producto: int,
+        limite: Optional[int] = 5) -> List[Dict[str, Any]]:
     """Devuelve el último precio conocido por establecimiento, ascendente."""
-    if isinstance(limite, bool) or not isinstance(limite, int) or limite <= 0:
+    if (limite is not None
+            and (isinstance(limite, bool)
+                 or not isinstance(limite, int)
+                 or limite <= 0)):
         raise ValueError('limite debe ser un entero positivo')
     return _consultar_ranking(id_producto, limite)
+
+
+#----| Elegir el precio comparable más barato
+def precio_mas_barato_por_base(
+        id_producto: int,
+        unidad_base: str) -> Optional[Dict[str, Any]]:
+    """Busca el menor último precio comparable entre todos los establecimientos."""
+    ranking = ranking_precio_por_base(id_producto, limite=None)
+    comparables = [
+        fila for fila in ranking
+        if isinstance(fila.get('establecimiento'), str)
+        and fila['establecimiento'].strip()
+        and fila.get('unidad_base') == unidad_base
+        and fila.get('precio_por_base') is not None
+    ]
+    if not comparables:
+        return None
+    return min(
+        comparables,
+        key=lambda fila: Decimal(str(fila['precio_por_base'])),
+    )
 
 
 #----| Consultar ranking
