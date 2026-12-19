@@ -6,6 +6,7 @@ from unittest.mock import AsyncMock, patch
 
 from src.bot import menu
 from config.settings import settings
+from src.bot.handlers import pendientes_listas
 from src.bot.menu_handlers import acciones, texto
 
 
@@ -44,7 +45,92 @@ def test_menu_principal_solo_se_muestra_al_usuario_autorizado():
     assert texto == 'Menú principal:'
     botones = kwargs['reply_markup'].inline_keyboard
     assert [fila[0].callback_data for fila in botones] == [
-        'm:stats', 'm:verify', 'm:classify', 'm:review', 'm:help', 'm:compra',
+        'm:stats', 'm:verify', 'm:classify', 'm:review', 'm:compra', 'm:help',
+    ]
+    assert [fila[0].text for fila in botones][-2:] == [
+        '🛒 Registrar compra', '❓ Ayuda',
+    ]
+
+
+def test_submenu_verificacion_muestra_opciones_en_orden():
+    update, query = update_callback('m:verify')
+    ejecutar(menu.manejar_callback_menu(update, fake(user_data={})))
+
+    botones = query.edit_message_text.await_args.kwargs[
+        'reply_markup'
+    ].inline_keyboard
+    assert [fila[0].text for fila in botones] == [
+        '🏷️ Alias',
+        '✏️ Editar productos',
+        '📏 Sin medida',
+        '📦 Pendientes de productos',
+        '🏠 Menú',
+    ]
+    assert [fila[0].callback_data for fila in botones] == [
+        'm:verify:alias',
+        'm:products',
+        'm:sin_medida',
+        'm:verify:producto',
+        'm:home',
+    ]
+
+
+def test_selector_pendientes_usa_los_emojis_de_verificacion():
+    update = fake(
+        effective_user=fake(id=settings.TELEGRAM_USER_ID),
+        message=fake(reply_text=AsyncMock()),
+    )
+    with patch.object(pendientes_listas, '_limpiar_espera_nombre'):
+        ejecutar(pendientes_listas.cmd_pendientes(update, fake()))
+
+    teclado = update.message.reply_text.await_args.kwargs['reply_markup']
+    assert [[boton.text for boton in fila] for fila in teclado.inline_keyboard] == [
+        ['🏷️ Alias', '📦 Productos'],
+        ['📏 Sin medida'],
+    ]
+    assert [[boton.callback_data for boton in fila]
+            for fila in teclado.inline_keyboard] == [
+        ['pend:alias:0', 'pend:producto:0'],
+        ['sm:list:0'],
+    ]
+
+
+def test_ficha_verificacion_deja_navegacion_al_final():
+    teclado = pendientes_listas._teclado_detalle('alias', 8, False)
+
+    assert [[boton.text for boton in fila]
+            for fila in teclado.inline_keyboard][-1] == [
+        '🏠 Menú', '⬅️ Volver',
+    ]
+    assert [[boton.callback_data for boton in fila]
+            for fila in teclado.inline_keyboard][-1] == ['m:home', 'd:list']
+
+
+def test_ficha_sin_medida_deja_navegacion_al_final():
+    query = fake()
+    fila = {'id_linea': 8, 'id_alias': None}
+    with (
+        patch.object(
+            pendientes_listas, 'obtener_linea_sin_medida', return_value=fila,
+        ),
+        patch.object(
+            pendientes_listas, 'texto_tarjeta_sin_medida',
+            return_value='Detalle',
+        ),
+        patch.object(
+            pendientes_listas, '_editar_mensaje_seguro', AsyncMock(),
+        ) as editar,
+    ):
+        ejecutar(pendientes_listas._mostrar_tarjeta_sin_medida(query, 8, 2))
+
+    teclado = editar.await_args.args[2]
+    assert [[boton.text for boton in fila]
+            for fila in teclado.inline_keyboard][-1] == [
+        '🏠 Menú', '⬅️ Volver',
+    ]
+    assert [[boton.callback_data for boton in fila]
+            for fila in teclado.inline_keyboard][-1] == [
+        'm:home', 'sm:list:2',
     ]
 
 

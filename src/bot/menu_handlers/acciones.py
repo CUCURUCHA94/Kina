@@ -93,11 +93,14 @@ async def manejar_callback_menu(
             return
         if dato == 'm:verify':
             await _editar(query, '¿Qué pendientes quieres revisar?', _teclado_volver_menu([
+                [InlineKeyboardButton('🏷️ Alias', callback_data='m:verify:alias')],
                 [InlineKeyboardButton('✏️ Editar productos', callback_data='m:products')],
-                [InlineKeyboardButton('Pendientes de productos', callback_data='m:verify:producto')],
-                [InlineKeyboardButton('Alias', callback_data='m:verify:alias')],
-                [InlineKeyboardButton('Sin medida', callback_data='m:sin_medida')],
-            ]))
+                [InlineKeyboardButton('📏 Sin medida', callback_data='m:sin_medida')],
+                [InlineKeyboardButton(
+                    '📦 Pendientes de productos',
+                    callback_data='m:verify:producto',
+                )],
+            ], texto_menu='🏠 Menú'))
             return
         if dato == 'm:products':
             if context.user_data is not None and mensaje is not None:

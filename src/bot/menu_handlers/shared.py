@@ -18,15 +18,16 @@ def _teclado_principal() -> InlineKeyboardMarkup:
         [InlineKeyboardButton('✅ Verificación', callback_data='m:verify')],
         [InlineKeyboardButton('🗃️ Clasificar', callback_data='m:classify')],
         [InlineKeyboardButton('📋 Revisar tickets', callback_data='m:review')],
-        [InlineKeyboardButton('❓ Ayuda', callback_data='m:help')],
         [InlineKeyboardButton('🛒 Registrar compra', callback_data='m:compra')],
+        [InlineKeyboardButton('❓ Ayuda', callback_data='m:help')],
     ])
 
 
 #----| Añadir la opción de volver al menú
 def _teclado_volver_menu(
-        filas: list[list[InlineKeyboardButton]]) -> InlineKeyboardMarkup:
-    filas.append([InlineKeyboardButton('‹ Menú', callback_data='m:home')])
+        filas: list[list[InlineKeyboardButton]],
+        texto_menu: str = '‹ Menú') -> InlineKeyboardMarkup:
+    filas.append([InlineKeyboardButton(texto_menu, callback_data='m:home')])
     return InlineKeyboardMarkup(filas)
 
 

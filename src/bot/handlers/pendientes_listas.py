@@ -205,10 +205,12 @@ async def _mostrar_tarjeta_sin_medida(
         [InlineKeyboardButton(
             '🗑 Descartar', callback_data=f'sm:skip:{id_linea}',
         )],
-        [InlineKeyboardButton(
-            '‹ Volver', callback_data=f'sm:list:{pagina}',
-        )],
-        [InlineKeyboardButton('‹ Menú', callback_data='m:home')],
+        [
+            InlineKeyboardButton('🏠 Menú', callback_data='m:home'),
+            InlineKeyboardButton(
+                '⬅️ Volver', callback_data=f'sm:list:{pagina}',
+            ),
+        ],
     ])
     await _editar_mensaje_seguro(
         query, texto, InlineKeyboardMarkup(botones),
@@ -282,19 +284,18 @@ def _teclado_detalle(
     accion = ('✏️ Renombrar' if tipo == 'producto'
               else '🍎 Cambiar producto')
     callback = 'd:rename_product' if tipo == 'producto' else 'd:product'
-    primera_fila = [InlineKeyboardButton('‹ Volver', callback_data='d:list')]
+    filas = []
     if tipo != 'producto' or not verificado:
-        primera_fila.insert(
-            0, InlineKeyboardButton('✅ Correcto', callback_data='d:ok'),
-        )
-    filas = [
-        primera_fila,
+        filas.append([InlineKeyboardButton(
+            '✅ Correcto', callback_data='d:ok',
+        )])
+    filas.extend([
         [InlineKeyboardButton(accion, callback_data=callback)],
         [
             InlineKeyboardButton('Categoría', callback_data='d:category'),
             InlineKeyboardButton('Unidad', callback_data='d:unit'),
         ],
-    ]
+    ])
     if tipo == 'alias':
         filas.insert(2, [InlineKeyboardButton(
             '✏️ Renombrar producto', callback_data='d:rename_product',
@@ -305,7 +306,10 @@ def _teclado_detalle(
         )])
     if tipo == 'producto':
         filas.append([InlineKeyboardButton('🔀 Fusionar en otro…', callback_data='d:merge')])
-    filas.append([InlineKeyboardButton('‹ Menú', callback_data='m:home')])
+    filas.append([
+        InlineKeyboardButton('🏠 Menú', callback_data='m:home'),
+        InlineKeyboardButton('⬅️ Volver', callback_data='d:list'),
+    ])
     return InlineKeyboardMarkup(filas)
 
 
@@ -422,10 +426,12 @@ async def cmd_pendientes(
         await update.message.reply_text(
             '¿Qué pendientes quieres revisar?',
             reply_markup=InlineKeyboardMarkup([[
-                InlineKeyboardButton('Alias', callback_data='pend:alias:0'),
-                InlineKeyboardButton('Productos', callback_data='pend:producto:0'),
+                InlineKeyboardButton('🏷️ Alias', callback_data='pend:alias:0'),
+                InlineKeyboardButton(
+                    '📦 Productos', callback_data='pend:producto:0',
+                ),
             ], [InlineKeyboardButton(
-                'Sin medida', callback_data='sm:list:0',
+                '📏 Sin medida', callback_data='sm:list:0',
             )]]),
         )
     except Exception:
