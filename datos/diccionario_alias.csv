@@ -1,0 +1,25 @@
+producto,unidad_base,alias,establecimiento,formato_modo,formato_cantidad,formato_unidad
+ajo blanco,kg,ajo blanco,lidl supermercados s.a.u.,variable,,
+atún claro natural,kg,atun claro natural,lidl supermercados s.a.u.,fijo,0.480,kg
+banana,kg,banana,lidl supermercados s.a.u.,variable,,
+berenjena,kg,berenjena,lidl supermercados s.a.u.,variable,,
+cebolla roja,kg,cebolla roja,lidl supermercados s.a.u.,variable,,
+chicles sin azúcar,ud,chicles sin azucar,lidl supermercados s.a.u.,fijo,70.000,ud
+chocolate negro 85%,kg,chocolate negro 85,lidl supermercados s.a.u.,fijo,0.100,kg
+cornflakes,kg,cornflakes,lidl supermercados s.a.u.,fijo,0.500,kg
+gorgonzola dop,kg,gorgonzola dop,lidl supermercados s.a.u.,fijo,0.200,kg
+yogur griego natural light,kg,griego natural light,lidl supermercados s.a.u.,fijo,1.000,kg
+jamón cocido extra,kg,jamon cocido extra,lidl supermercados s.a.u.,fijo,0.400,kg
+macarrones,kg,macarron no6,lidl supermercados s.a.u.,fijo,1.000,kg
+mango,kg,mango,lidl supermercados s.a.u.,variable,,
+papel de cocina,ud,mega rollo absorben,lidl supermercados s.a.u.,fijo,1.000,ud
+naranja,kg,naranja 2 kg malla,lidl supermercados s.a.u.,fijo,2.000,kg
+nuez natural,kg,nuez natural,lidl supermercados s.a.u.,fijo,0.200,kg
+leche desnatada,l,pack leche desnatada,lidl supermercados s.a.u.,fijo,6.000,l
+pañuelos,ud,panuelos,lidl supermercados s.a.u.,fijo,200.000,ud
+patata nueva,kg,patata nueva 5 kg,lidl supermercados s.a.u.,fijo,5.000,kg
+queso fresco batido,kg,quark fresco batido,lidl supermercados s.a.u.,fijo,0.500,kg
+sal yodada fina,kg,sal yodada fina,lidl supermercados s.a.u.,fijo,1.000,kg
+tabla cortar,ud,tabla cortar 0517372,lidl supermercados s.a.u.,fijo,1.000,ud
+lomo,kg,trozo de lomo,lidl supermercados s.a.u.,variable,,
+pechuga de pollo,kg,xxl pechuga entera,lidl supermercados s.a.u.,variable,,
