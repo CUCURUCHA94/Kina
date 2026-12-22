@@ -14,6 +14,10 @@ from config.settings import settings
 from src.bot.handlers.common import CADUCIDAD_ESTADO_SEGUNDOS
 from src.bot.handlers.compra import _mostrar_borrador_compra
 from src.bot.handlers.precios import _consultar_precio
+from src.bot.handlers.pendientes_listas import _mostrar_detalle_pendiente
+from src.bot.menu_handlers.estadisticas import (
+    _ejecutar_periodo_personalizado,
+)
 from src.servicios.revision import listar_productos_similares
 from src.servicios.precios import (
     _formatear_fecha,
@@ -71,6 +75,123 @@ def _teclado_coincidencias(
         '⬅️ Volver', callback_data=f'm:busqueda:volver:{token}',
     )])
     return InlineKeyboardMarkup(botones)
+
+
+#----| Mostrar resultados de búsqueda de productos editables
+async def mostrar_resultados_productos(
+        context: ContextTypes.DEFAULT_TYPE,
+        estado: dict[str, Any],
+        productos: list[dict[str, Any]] | None = None) -> None:
+    if productos is None:
+        productos = await asyncio.to_thread(
+            listar_productos_similares,
+            str(estado.get('consulta', '')),
+            5,
+        )
+    productos_validos = []
+    ids_vistos: set[int] = set()
+    for producto in productos:
+        id_producto = producto.get('id_producto')
+        nombre = producto.get('nombre_estandar')
+        unidad = producto.get('unidad_base')
+        if (
+            isinstance(id_producto, bool)
+            or not isinstance(id_producto, int)
+            or id_producto in ids_vistos
+            or not isinstance(nombre, str)
+            or not nombre
+            or not isinstance(unidad, str)
+            or not unidad
+        ):
+            continue
+        ids_vistos.add(id_producto)
+        productos_validos.append({
+            'id_producto': id_producto,
+            'nombre_estandar': nombre,
+            'unidad_base': unidad,
+        })
+    token = str(time.time_ns())
+    estado.update({
+        'etapa': 'resultados' if productos_validos else 'esperando',
+        'token': token,
+        'productos': productos_validos,
+        'expira_en': time.time() + CADUCIDAD_ESTADO_SEGUNDOS,
+    })
+    if productos_validos:
+        texto = 'Selecciona el producto que quieres editar:'
+        botones = [[InlineKeyboardButton(
+            f'{producto["nombre_estandar"]} · {producto["unidad_base"]}',
+            callback_data=(
+                f'm:product:{token}:{producto["id_producto"]}'
+            ),
+        )] for producto in productos_validos]
+    else:
+        texto = 'No encontré productos. Busca otra palabra o vuelve.'
+        botones = []
+    botones.extend([
+        [InlineKeyboardButton(
+            '🔎 Buscar otra palabra', callback_data='m:products',
+        )],
+        [InlineKeyboardButton(
+            '‹ Verificación', callback_data='m:verify',
+        )],
+    ])
+    await context.bot.edit_message_text(
+        chat_id=estado['chat_id'],
+        message_id=estado['message_id'],
+        text=texto,
+        reply_markup=InlineKeyboardMarkup(botones),
+    )
+
+
+#----| Abrir un producto elegido desde su búsqueda
+async def manejar_seleccion_producto_menu(
+        query: Any,
+        context: ContextTypes.DEFAULT_TYPE,
+        dato: str) -> None:
+    partes = dato.split(':')
+    estado = (
+        context.user_data.get('menu_productos')
+        if context.user_data is not None else None
+    )
+    mensaje = query.message
+    try:
+        token = partes[2]
+        id_producto = int(partes[3])
+    except (IndexError, ValueError):
+        token = ''
+        id_producto = -1
+    productos = estado.get('productos', []) if isinstance(estado, dict) else []
+    vigente = (
+        len(partes) == 4
+        and isinstance(estado, dict)
+        and estado.get('etapa') == 'resultados'
+        and estado.get('token') == token
+        and float(estado.get('expira_en', 0)) > time.time()
+        and mensaje is not None
+        and estado.get('chat_id') == mensaje.chat_id
+        and estado.get('message_id') == mensaje.message_id
+        and any(
+            int(producto['id_producto']) == id_producto
+            for producto in productos
+        )
+    )
+    if not vigente:
+        await query.edit_message_text(
+            'Esta búsqueda ya no está activa. Vuelve a abrir Editar productos.',
+            reply_markup=InlineKeyboardMarkup([[
+                InlineKeyboardButton(
+                    '‹ Verificación', callback_data='m:verify',
+                ),
+            ]]),
+        )
+        return
+    context.user_data['pendientes_revision'] = {
+        'origen': 'menu_productos',
+    }
+    await _mostrar_detalle_pendiente(
+        query, context, 'producto', id_producto, 0,
+    )
 
 
 #----| Obtener el texto de entrada de una búsqueda
@@ -368,6 +489,7 @@ async def manejar_texto_menu(
     clave_estado = (
         'menu_compra' if user_data.get('menu_compra')
         else 'menu_precio' if user_data.get('menu_precio')
+        else 'menu_periodo' if user_data.get('menu_periodo')
         else 'menu_productos' if user_data.get('menu_productos') else None
     )
     estado_busqueda = user_data.get(CLAVE_BUSQUEDA_PRODUCTO)
@@ -385,7 +507,7 @@ async def manejar_texto_menu(
         mensaje = (
             'La búsqueda caducó. Inicia una nueva búsqueda.'
             if clave_estado == CLAVE_BUSQUEDA_PRODUCTO
-            else 'La consulta caducó. Abre /menu para empezar de nuevo.'
+            else 'La consulta caducó. Vuelve al menú para empezar de nuevo.'
         )
         await update.message.reply_text(mensaje)
         return
@@ -419,21 +541,49 @@ async def manejar_texto_menu(
             user_data.pop('menu_compra', None)
             await _mostrar_borrador_compra(context, estado_compra)
             return
+        if clave_estado == 'menu_precio':
+            resultado = await _consultar_precio(texto)
+            teclado = InlineKeyboardMarkup([[
+                InlineKeyboardButton(
+                    '‹ Estadísticas', callback_data='m:stats',
+                ),
+            ]])
+        elif clave_estado == 'menu_periodo':
+            try:
+                meses = int(texto)
+                if meses <= 0:
+                    raise ValueError
+            except ValueError:
+                await context.bot.edit_message_text(
+                    chat_id=estado['chat_id'],
+                    message_id=estado['message_id'],
+                    text='Escribe un número entero de meses mayor que cero.',
+                    reply_markup=InlineKeyboardMarkup([[
+                        InlineKeyboardButton(
+                            '‹ Periodos',
+                            callback_data=(
+                                'm:periodo:back:'
+                                f'{estado["informe"]}'
+                            ),
+                        ),
+                    ]]),
+                )
+                return
+            await _ejecutar_periodo_personalizado(
+                context, estado, meses,
+            )
+            user_data.pop(clave_estado, None)
+            return
         if clave_estado == 'menu_productos':
             productos = await asyncio.to_thread(
                 listar_productos_similares, texto, 5,
             )
-            botones = [[InlineKeyboardButton(
-                str(producto['nombre_estandar']),
-                callback_data=f"m:product:{producto['id_producto']}",
-            )] for producto in productos]
-            botones.append([InlineKeyboardButton(
-                '‹ Menú', callback_data='m:home',
-            )])
-            resultado = ('Selecciona un producto:' if productos
-                         else 'No hay productos similares.')
-            teclado = InlineKeyboardMarkup(botones)
-        else:
+            estado['consulta'] = texto
+            await mostrar_resultados_productos(
+                context, estado, productos,
+            )
+            return
+        elif clave_estado != 'menu_precio':
             resultado = await _consultar_precio(texto)
             teclado = _teclado_volver_menu([])
         await context.bot.edit_message_text(
@@ -447,7 +597,7 @@ async def manejar_texto_menu(
         logger.exception('No se pudo consultar el precio desde el menú')
         mensaje = (
             'No se pudo buscar el producto.'
-            if clave_estado == CLAVE_BUSQUEDA_PRODUCTO
-            else 'No se pudo consultar el precio.'
+            if clave_estado in (CLAVE_BUSQUEDA_PRODUCTO, 'menu_productos')
+            else 'No se pudo completar la consulta.'
         )
         await update.message.reply_text(mensaje)

@@ -7,7 +7,6 @@ import time
 from telegram import (
     InlineKeyboardButton,
     InlineKeyboardMarkup,
-    Message,
     Update,
 )
 from telegram.ext import ContextTypes
@@ -24,15 +23,15 @@ from src.bot.menu_handlers.shared import (
 )
 from src.bot.menu_handlers.texto import (
     _iniciar_busqueda_producto,
-    cmd_buscar_producto,
+    manejar_seleccion_producto_menu,
     manejar_callback_busqueda,
 )
 from src.bot.menu_handlers.estadisticas import (
     _ejecutar_informe,
+    _iniciar_periodo_personalizado,
     _mostrar_periodos,
 )
 from src.bot.handlers.pendientes_listas import (
-    _mostrar_detalle_pendiente,
     _mostrar_lista_sin_medida,
     abrir_pendientes,
 )
@@ -53,7 +52,22 @@ def _teclado_estadisticas() -> InlineKeyboardMarkup:
         [InlineKeyboardButton(
             'Por establecimiento', callback_data='m:store',
         )],
+        [InlineKeyboardButton(
+            '💶 Consultar precio', callback_data='m:price_query',
+        )],
         [InlineKeyboardButton('💸 Más barato', callback_data='m:price')],
+    ])
+
+
+#----| Construir el teclado de tickets
+def _teclado_tickets() -> InlineKeyboardMarkup:
+    return _teclado_volver_menu([
+        [InlineKeyboardButton(
+            '📋 Revisar tickets', callback_data='m:review',
+        )],
+        [InlineKeyboardButton(
+            '🔄 Reintentar pendientes', callback_data='m:retry',
+        )],
     ])
 
 
@@ -115,22 +129,48 @@ async def manejar_callback_menu(
             )
         return
     await query.answer()
+    if context.user_data is not None and dato in (
+        'm:home', 'm:stats', 'm:verify', 'm:tickets',
+    ):
+        for clave in (
+            'ticket_revision', 'tickets_revision_lista',
+            'pendientes_revision', 'medida_actual', 'sin_medida_lista',
+        ):
+            context.user_data.pop(clave, None)
     #Así se descartan estados de submenús anteriores al abrir otra opción.
-    if context.user_data is not None and dato not in ('m:price', 'm:compra'):
-        context.user_data.pop('menu_precio', None)
-        context.user_data.pop('menu_productos', None)
-        context.user_data.pop('menu_compra', None)
-        context.user_data.pop('menu_busqueda_producto', None)
-    mensaje = query.message if isinstance(query.message, Message) else None
+    if context.user_data is not None:
+        if dato not in ('m:price', 'm:compra'):
+            context.user_data.pop('menu_precio', None)
+            context.user_data.pop('menu_compra', None)
+            context.user_data.pop('menu_busqueda_producto', None)
+        if not dato.startswith('m:product:'):
+            context.user_data.pop('menu_productos', None)
+        if not dato.startswith('m:periodo:'):
+            context.user_data.pop('menu_periodo', None)
+    mensaje = query.message
+    if mensaje is not None and not all(
+        hasattr(mensaje, atributo)
+        for atributo in ('chat_id', 'message_id', 'reply_text')
+    ):
+        mensaje = None
     try:
         if dato == 'm:home':
             await _editar(query, 'Menú principal:', _teclado_principal())
             return
         if dato == 'm:stats':
-            await _editar(query, 'Estadísticas:', _teclado_estadisticas())
+            teclado = _teclado_estadisticas()
+            if (
+                mensaje is not None
+                and getattr(mensaje, 'text', None) == 'Menú principal:'
+            ):
+                await mensaje.reply_text(
+                    'Estadísticas:', reply_markup=teclado,
+                )
+            else:
+                await _editar(query, 'Estadísticas:', teclado)
             return
         if dato == 'm:verify':
-            await _editar(query, '¿Qué pendientes quieres revisar?', _teclado_volver_menu([
+            teclado = _teclado_volver_menu([
                 [InlineKeyboardButton('🏷️ Alias', callback_data='m:verify:alias')],
                 [InlineKeyboardButton('✏️ Editar productos', callback_data='m:products')],
                 [InlineKeyboardButton('📏 Sin medida', callback_data='m:sin_medida')],
@@ -138,23 +178,50 @@ async def manejar_callback_menu(
                     '📦 Pendientes de productos',
                     callback_data='m:verify:producto',
                 )],
-            ], texto_menu='🏠 Menú'))
+            ], texto_menu='‹ Menú principal')
+            if (
+                mensaje is not None
+                and getattr(mensaje, 'text', None) == 'Menú principal:'
+            ):
+                await mensaje.reply_text(
+                    '¿Qué quieres revisar?', reply_markup=teclado,
+                )
+            else:
+                await _editar(query, '¿Qué quieres revisar?', teclado)
+            return
+        if dato == 'm:tickets':
+            teclado = _teclado_tickets()
+            if (
+                mensaje is not None
+                and getattr(mensaje, 'text', None) == 'Menú principal:'
+            ):
+                await mensaje.reply_text(
+                    'Tickets:', reply_markup=teclado,
+                )
+            else:
+                await _editar(query, 'Tickets:', teclado)
             return
         if dato == 'm:products':
             if context.user_data is not None and mensaje is not None:
+                context.user_data.pop('pendientes_revision', None)
                 context.user_data['menu_productos'] = {
+                    'etapa': 'esperando',
                     'expira_en': time.time() + CADUCIDAD_MENU_SEGUNDOS,
                     'chat_id': mensaje.chat_id,
                     'message_id': mensaje.message_id,
                 }
-            await _editar(query, 'Escribe parte del nombre del producto a editar:',
-                          _teclado_volver_menu([]))
+            await _editar(
+                query,
+                'Escribe una palabra del nombre del producto que quieres editar:',
+                InlineKeyboardMarkup([[
+                    InlineKeyboardButton(
+                        '‹ Verificación', callback_data='m:verify',
+                    ),
+                ]]),
+            )
             return
         if dato.startswith('m:product:'):
-            id_producto = int(dato.split(':')[2])
-            await _mostrar_detalle_pendiente(
-                query, context, 'producto', id_producto, 0,
-            )
+            await manejar_seleccion_producto_menu(query, context, dato)
             return
         if dato == 'm:sin_medida':
             await _mostrar_lista_sin_medida(query, context, 0)
@@ -171,33 +238,126 @@ async def manejar_callback_menu(
             return
         if dato == 'm:classify':
             texto = await _clasificar_y_resumir()
-            await _editar(query, texto, _teclado_volver_menu([]))
+            if mensaje is not None and getattr(
+                    mensaje, 'text', None) == 'Menú principal:':
+                await mensaje.reply_text(
+                    texto, reply_markup=_teclado_volver_menu([]),
+                )
+            else:
+                await _editar(query, texto, _teclado_volver_menu([]))
             return
         if dato == 'm:review':
             await mostrar_tickets_revisar(
                 query, user_data=_obtener_user_data(context),
             )
             return
+        if dato == 'm:retry':
+            completado = await reintentar_pendientes_job(context)
+            await _editar(
+                query,
+                (
+                    'Solicitud de reintento ejecutada. Si había tickets '
+                    'pendientes, recibirás sus resultados en mensajes '
+                    'separados.'
+                    if completado else
+                    'No se pudo completar el reintento. Revisa los errores '
+                    'registrados.'
+                ),
+                _teclado_tickets(),
+            )
+            return
         if dato == 'm:help':
             from src.bot.menu import TEXTO_AYUDA
 
-            await _editar(query, TEXTO_AYUDA, _teclado_volver_menu([]))
+            if mensaje is not None:
+                await mensaje.reply_text(
+                    TEXTO_AYUDA, reply_markup=_teclado_volver_menu([]),
+                )
             return
         if dato in ('m:expense', 'm:category', 'm:store'):
             await _mostrar_periodos(query, dato)
+            return
+        if dato.startswith('m:periodos:'):
+            _, _, prefijo = dato.split(':')
+            informe = {
+                'gasto': 'm:expense',
+                'cat': 'm:category',
+                'est': 'm:store',
+            }.get(prefijo)
+            if informe is None:
+                await _editar(
+                    query, 'Periodo no disponible.', _teclado_estadisticas(),
+                )
+                return
+            await _mostrar_periodos(query, informe)
+            return
+        if dato.startswith('m:periodo:'):
+            partes = dato.split(':')
+            if len(partes) != 4:
+                await _editar(
+                    query, 'Periodo no disponible.', _teclado_estadisticas(),
+                )
+                return
+            accion, prefijo = partes[2], partes[3]
+            informes = {
+                'gasto': 'm:expense',
+                'cat': 'm:category',
+                'est': 'm:store',
+            }
+            if prefijo not in informes:
+                await _editar(
+                    query, 'Periodo no disponible.', _teclado_estadisticas(),
+                )
+                return
+            if accion == 'custom':
+                await _iniciar_periodo_personalizado(
+                    query, context, prefijo,
+                )
+            elif accion == 'back':
+                context.user_data.pop('menu_periodo', None)
+                await _mostrar_periodos(query, informes[prefijo])
+            else:
+                await _editar(
+                    query, 'Periodo no disponible.', _teclado_estadisticas(),
+                )
             return
         if dato.startswith('m:per:'):
             _, _, informe, periodo = dato.split(':')
             await _ejecutar_informe(query, informe, int(periodo))
             return
+        if dato == 'm:price_query':
+            if context.user_data is None or mensaje is None:
+                return
+            context.user_data['menu_precio'] = {
+                'chat_id': mensaje.chat_id,
+                'message_id': mensaje.message_id,
+                'expira_en': time.time() + CADUCIDAD_MENU_SEGUNDOS,
+            }
+            await _editar(
+                query,
+                'Escribe el producto o la consulta de precio:',
+                InlineKeyboardMarkup([[
+                    InlineKeyboardButton(
+                        '‹ Estadísticas', callback_data='m:stats',
+                    ),
+                ]]),
+            )
+            return
         if dato == 'm:compra':
             if context.user_data is not None and mensaje is not None:
+                pantalla = await mensaje.reply_text(
+                    'Escribe los detalles de la compra:',
+                    reply_markup=InlineKeyboardMarkup([[
+                        InlineKeyboardButton(
+                            '‹ Menú principal', callback_data='m:home',
+                        ),
+                    ]]),
+                )
                 context.user_data['menu_compra'] = {
                     'expira_en': time.time() + CADUCIDAD_MENU_SEGUNDOS,
-                    'chat_id': mensaje.chat_id,
-                    'message_id': mensaje.message_id,
+                    'chat_id': pantalla.chat_id,
+                    'message_id': pantalla.message_id,
                 }
-            await _editar(query, 'Escribe los detalles de la compra:', _teclado_volver_menu([]))
             return
         await _editar(query, 'Opción no disponible.', _teclado_principal())
     except Exception:

@@ -18,16 +18,7 @@ from config.settings import settings
 from src.bot.handler import (
     cmd_ayuda,
     cmd_cancelar,
-    cmd_categorias,
-    cmd_clasificar,
-    cmd_compra,
-    cmd_establecimientos,
-    cmd_gasto,
-    cmd_pendientes,
-    cmd_precio,
-    cmd_revisar,
     cmd_start,
-    cmd_verificado,
     manejar_callback_revision_ticket,
     manejar_foto,
     reintentar_pendientes_job,
@@ -35,9 +26,7 @@ from src.bot.handler import (
 from src.bot.handlers.pendientes_callbacks import manejar_callback_pendientes
 from src.bot.handlers.pendientes_texto import manejar_texto_producto
 from src.bot.menu import (
-    cmd_buscar_producto,
     cmd_menu,
-    cmd_reintentar,
     manejar_callback_menu,
     manejar_texto_menu,
 )
@@ -84,16 +73,10 @@ async def manejar_error(
 async def post_init(aplicacion: Application) -> None:
     """Publica en Telegram los comandos visibles para el usuario."""
     await aplicacion.bot.set_my_commands([
-        BotCommand('gasto', 'Gasto mensual (por defecto 6 meses)'),
-        BotCommand('precio', 'Consultar el precio de un producto'),
-        BotCommand('buscar_producto', 'Buscar un producto del catálogo'),
-        BotCommand('pendientes', 'Ver Alias o Productos pendientes'),
-        BotCommand('compra', 'Registrar una compra manual'),
-        BotCommand('reintentar', 'Reintentar tickets pendientes'),
-        BotCommand('cancelar', 'Cancelar una acción en curso'),
         BotCommand('start', 'Iniciar el bot'),
         BotCommand('ayuda', 'Mostrar esta ayuda'),
         BotCommand('menu', 'Abrir el menú interactivo'),
+        BotCommand('cancelar', 'Cancelar una acción en curso'),
     ])
 
 
@@ -110,22 +93,7 @@ def main() -> None:
     aplicacion.add_handler(CommandHandler('start', cmd_start))
     aplicacion.add_handler(CommandHandler('ayuda', cmd_ayuda))
     aplicacion.add_handler(CommandHandler('menu', cmd_menu))
-    aplicacion.add_handler(CommandHandler('reintentar', cmd_reintentar))
     aplicacion.add_handler(CommandHandler('cancelar', cmd_cancelar))
-    aplicacion.add_handler(CommandHandler('compra', cmd_compra))
-    aplicacion.add_handler(CommandHandler('precio', cmd_precio))
-    aplicacion.add_handler(
-        CommandHandler('buscar_producto', cmd_buscar_producto),
-    )
-    aplicacion.add_handler(CommandHandler('clasificar', cmd_clasificar))
-    aplicacion.add_handler(CommandHandler('revisar', cmd_revisar))
-    aplicacion.add_handler(CommandHandler('pendientes', cmd_pendientes))
-    aplicacion.add_handler(CommandHandler('verificado', cmd_verificado))
-    aplicacion.add_handler(CommandHandler('gasto', cmd_gasto))
-    aplicacion.add_handler(CommandHandler('categorias', cmd_categorias))
-    aplicacion.add_handler(
-        CommandHandler('establecimientos', cmd_establecimientos),
-    )
     aplicacion.add_handler(
         MessageHandler(filters.PHOTO & ~filters.COMMAND, manejar_foto),
     )

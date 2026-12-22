@@ -43,6 +43,7 @@ from src.bot.handlers.pendientes_listas import (
     _obtener_pendientes_pagina,
     abrir_pendientes,
 )
+from src.bot.menu_handlers.texto import mostrar_resultados_productos
 from src.utils.logger import logger_personalizado
 
 
@@ -124,7 +125,7 @@ async def manejar_callback_pendientes(
         if _estado_caducado(estado_actual):
             user_data.pop('pendientes_revision', None)
             await query.answer(
-                'Estado caducado, vuelve a abrir /pendientes.',
+                'La ficha caducó. Vuelve a abrir Verificación.',
                 show_alert=True,
             )
             return
@@ -204,6 +205,32 @@ async def manejar_callback_pendientes(
             'pendientes_revision', {},
         )
         if dato == 'd:list':
+            if estado.get('origen') == 'menu_productos':
+                busqueda = user_data.get('menu_productos')
+                if (
+                    not isinstance(busqueda, dict)
+                    or _estado_caducado(busqueda)
+                    or busqueda.get('etapa') != 'resultados'
+                    or busqueda.get('chat_id') != query.message.chat_id
+                    or busqueda.get('message_id') != query.message.message_id
+                ):
+                    user_data.pop('pendientes_revision', None)
+                    await _editar_mensaje_seguro(
+                        query,
+                        'La búsqueda ya no está activa.',
+                        InlineKeyboardMarkup([[
+                            InlineKeyboardButton(
+                                '‹ Verificación',
+                                callback_data='m:verify',
+                            ),
+                        ]]),
+                    )
+                    return
+                await mostrar_resultados_productos(
+                    context, busqueda,
+                )
+                user_data.pop('pendientes_revision', None)
+                return
             await _mostrar_lista_pendientes(
                 query, int(estado['pagina']), str(estado['tipo']),
             )
@@ -223,6 +250,16 @@ async def manejar_callback_pendientes(
             })
             pagina = int(estado['pagina'])
             user_data.pop('pendientes_revision', None)
+            if estado.get('origen') == 'menu_productos':
+                busqueda = user_data.get('menu_productos')
+                if (
+                    isinstance(busqueda, dict)
+                    and not _estado_caducado(busqueda)
+                ):
+                    await mostrar_resultados_productos(
+                        context, busqueda,
+                    )
+                    return
             await _mostrar_lista_pendientes(query, pagina, str(estado['tipo']))
             return
         if dato == 'd:category':

@@ -67,7 +67,7 @@ def test_aplazar_ultima_linea_indica_como_retomarla():
 
     texto = query.edit_message_text.await_args.args[0]
     assert 'No quedan líneas pendientes de medida.' in texto
-    assert 'Puedes retomarla en /pendientes → Sin medida.' in texto
+    assert 'Puedes retomarla en Menú → Verificación → Sin medida.' in texto
     aplicar.assert_not_called()
     descartar.assert_not_called()
 
@@ -99,7 +99,7 @@ def test_cancelar_medida_no_guarda_y_deja_instrucciones():
 
     assert 'medida_actual' not in user_data
     assert 'Entrada cancelada.' in query.edit_message_text.await_args.args[0]
-    assert 'Puedes retomarla en /pendientes → Sin medida.' in (
+    assert 'Puedes retomarla en Menú → Verificación → Sin medida.' in (
         query.edit_message_text.await_args.args[0]
     )
     aplicar.assert_not_called()
@@ -490,7 +490,7 @@ def test_ticket_rechaza_boton_de_otra_lista():
         ejecutar(tickets.manejar_callback_revision_ticket(update, context))
 
     query.answer.assert_awaited_once_with(
-        'Esta lista ya no está activa. Abre de nuevo /revisar.',
+        'La lista caducó. Abre Menú → Tickets → Revisar.',
         show_alert=True,
     )
     obtener.assert_not_called()

@@ -53,7 +53,7 @@ Construye las listas y tarjetas de alias, productos y líneas sin medida, junto 
 
 `_mostrar_detalle_pendiente`: Presenta la ficha de un alias o producto.
 
-`cmd_pendientes`: Abre las listas de verificación.
+`cmd_pendientes`: Adaptador legado no registrado; la verificación se inicia desde el menú.
 
 
 # pendientes_texto.py
@@ -79,4 +79,4 @@ Recibe fotos, presenta tickets que requieren revisión, gestiona sus correccione
 
 `manejar_foto`: Guarda y procesa una foto recibida.
 
-`cmd_revisar`: Abre la revisión de tickets desde el comando `/revisar`.
+`cmd_revisar`: Adaptador legado no registrado; la revisión se inicia desde **Menú → Tickets → Revisar tickets**.

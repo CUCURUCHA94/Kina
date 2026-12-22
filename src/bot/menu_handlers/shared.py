@@ -17,7 +17,7 @@ def _teclado_principal() -> InlineKeyboardMarkup:
         [InlineKeyboardButton('📊 Estadísticas', callback_data='m:stats')],
         [InlineKeyboardButton('✅ Verificación', callback_data='m:verify')],
         [InlineKeyboardButton('🗃️ Clasificar', callback_data='m:classify')],
-        [InlineKeyboardButton('📋 Revisar tickets', callback_data='m:review')],
+        [InlineKeyboardButton('🧾 Tickets', callback_data='m:tickets')],
         [InlineKeyboardButton('🛒 Registrar compra', callback_data='m:compra')],
         [InlineKeyboardButton('❓ Ayuda', callback_data='m:help')],
     ])

@@ -96,7 +96,9 @@ def _teclado_tickets_revisar(
         ))
     if navegacion:
         botones.append(navegacion)
-    botones.append([InlineKeyboardButton('🏠 Menú', callback_data='m:home')])
+    botones.append([InlineKeyboardButton(
+        '‹ Tickets', callback_data='m:tickets',
+    )])
     return InlineKeyboardMarkup(botones)
 
 
@@ -183,7 +185,12 @@ async def _mostrar_detalle_revision_ticket(
             destino,
             'Este ticket ya no está pendiente de revisión.',
             InlineKeyboardMarkup([[
-                InlineKeyboardButton('‹ Lista', callback_data='rt:list:0'),
+                InlineKeyboardButton(
+                    '‹ Lista',
+                    callback_data=(
+                        f'rt:list:{int(estado.get("lista_offset", 0))}'
+                    ),
+                ),
             ]]),
             **({'chat_id': chat_id, 'message_id': message_id}
                if chat_id is not None and message_id is not None else {}),
@@ -245,7 +252,10 @@ async def _mostrar_detalle_revision_ticket(
         ])
     botones.append([
         InlineKeyboardButton(
-            '‹ Lista', callback_data='rt:list:0',
+            '‹ Lista',
+            callback_data=(
+                f'rt:list:{int(estado.get("lista_offset", 0))}'
+            ),
         ),
     ])
     markup = InlineKeyboardMarkup(botones)
@@ -291,7 +301,7 @@ async def manejar_callback_revision_ticket(
                 or estado_lista.get('message_id') != query.message.message_id
             ):
                 await query.answer(
-                    'Esta lista ya no está activa. Abre de nuevo /revisar.',
+                    'La lista caducó. Abre Menú → Tickets → Revisar.',
                     show_alert=True,
                 )
                 return
@@ -318,6 +328,7 @@ async def manejar_callback_revision_ticket(
                 return
             estado = {
                 'id_transaccion': id_transaccion,
+                'lista_offset': int(estado_lista.get('offset', 0)),
                 'stage': 'detail',
                 'chat_id': query.message.chat_id,
                 'message_id': query.message.message_id,
@@ -345,7 +356,7 @@ async def manejar_callback_revision_ticket(
             or estado.get('message_id') != query.message.message_id
         ):
             await query.answer(
-                'Esta vista ya no está activa. Abre de nuevo /revisar.',
+                'Esta vista ya no está activa. Abre Menú → Tickets → Revisar.',
                 show_alert=True,
             )
             return
@@ -579,7 +590,10 @@ async def manejar_callback_revision_ticket(
                     query, 'Este ticket ya no está pendiente de revisión.',
                     InlineKeyboardMarkup([[
                         InlineKeyboardButton(
-                            '‹ Lista', callback_data='rt:list:0',
+                            '‹ Lista',
+                            callback_data=(
+                                f'rt:list:{int(estado.get("lista_offset", 0))}'
+                            ),
                         ),
                     ]]),
                 )
@@ -625,9 +639,14 @@ async def manejar_callback_revision_ticket(
                 texto,
                 InlineKeyboardMarkup([[
                     InlineKeyboardButton(
-                        '‹ Lista', callback_data='rt:list:0',
+                        '‹ Lista',
+                        callback_data=(
+                            f'rt:list:{int(estado.get("lista_offset", 0))}'
+                        ),
                     ),
-                    InlineKeyboardButton('🏠 Menú', callback_data='m:home'),
+                    InlineKeyboardButton(
+                        '‹ Tickets', callback_data='m:tickets',
+                    ),
                 ]]),
             )
             return
@@ -669,7 +688,7 @@ async def manejar_texto_revision_ticket(
     if _estado_caducado(estado):
         context.user_data.pop('ticket_revision', None)
         await update.message.reply_text(
-            'La edición caducó. Abre de nuevo /revisar.',
+            'La edición caducó. Abre Menú → Tickets → Revisar.',
         )
         return True
     texto = (update.message.text or '').strip()
@@ -853,7 +872,7 @@ async def manejar_foto(
 
 #----| Reintentar tickets pendientes y notificar el resultado
 async def reintentar_pendientes_job(
-        context: ContextTypes.DEFAULT_TYPE) -> None:
+        context: ContextTypes.DEFAULT_TYPE) -> bool:
     """Reintenta los tickets guardados y comunica el resultado a cada chat."""
     try:
         descargar = _crear_descargador(
@@ -864,7 +883,8 @@ async def reintentar_pendientes_job(
         )
     except Exception:
         logger.exception('[BOT] Falló el job de reintento de tickets')
-        return
+        return False
+    hubo_error = False
     for item in resultados:
         try:
             pendiente = await asyncio.to_thread(
@@ -875,6 +895,7 @@ async def reintentar_pendientes_job(
                     '[BOT] No existe el pendiente %s devuelto por el reintento',
                     item['id_pendiente'],
                 )
+                hubo_error = True
                 continue
             chat_id = int(pendiente['chat_id'])
             if 'error' in item:
@@ -911,10 +932,12 @@ async def reintentar_pendientes_job(
                     context,
                 )
         except Exception:
+            hubo_error = True
             logger.exception(
                 '[BOT] No se pudo notificar el resultado del pendiente %s',
                 item.get('id_pendiente'),
             )
+    return not hubo_error
 
 
 #----| Cancelar el estado interactivo actual
@@ -933,7 +956,8 @@ async def cmd_cancelar(
     user_data.pop('ticket_revision', None)
     medida_cancelada = user_data.pop('medida_actual', None) is not None
     await update.message.reply_text(
-        'Entrada cancelada. Puedes retomarla en /pendientes → Sin medida, '
+        'Entrada cancelada. Puedes retomarla en '
+        'Menú → Verificación → Sin medida, '
         'sin reenviar el ticket.'
         if medida_cancelada else 'Cancelado'
     )

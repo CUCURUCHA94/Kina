@@ -33,6 +33,7 @@ from src.bot.handlers.common import (
     CADUCIDAD_ESTADO_SEGUNDOS,
     logger,
 )
+from src.bot.menu_handlers.shared import _teclado_principal
 from src.bot.handlers.common import (
     _editar_mensaje_seguro,
     _estado_caducado,
@@ -163,6 +164,9 @@ def _teclado_medidas(
         ))
     if navegacion:
         botones.append(navegacion)
+    botones.append([InlineKeyboardButton(
+        '‹ Menú', callback_data='m:home',
+    )])
     return InlineKeyboardMarkup(botones)
 
 
@@ -189,7 +193,9 @@ async def _mostrar_pagina_medidas(
         texto = 'No quedan líneas pendientes de medida.'
         if nota:
             texto = f'{texto}\n\n{nota}'
-        teclado = None
+        teclado = InlineKeyboardMarkup([[
+            InlineKeyboardButton('‹ Menú', callback_data='m:home'),
+        ]])
     else:
         texto = '\n'.join(
             f'{indice + 1 + pagina * 5}. '
@@ -254,8 +260,10 @@ async def _manejar_callback_compra(
     estado: dict[str, Any] = user_data.get('compra_manual', {})
     if _estado_caducado(estado):
         user_data.pop('compra_manual', None)
-        await query.answer('Estado caducado. Inicia de nuevo con /compra.',
-                           show_alert=True)
+        await query.answer(
+            'Estado caducado. Abre «Registrar compra» desde el menú.',
+            show_alert=True,
+        )
         return
     if len(partes) < 3 or partes[1] != estado.get('token'):
         #Así un botón de una vista previa anterior no modifica el borrador actual.
@@ -341,7 +349,7 @@ async def _manejar_callback_formato(
     if _estado_caducado(estado):
         user_data.pop('pendientes_revision', None)
         await query.answer(
-            'Estado caducado. Abre de nuevo /pendientes.',
+            'La entrada caducó. Abre Menú → Verificación → Sin medida.',
             show_alert=True,
         )
         return
@@ -445,7 +453,7 @@ async def _manejar_callback_medida(
             user_data.pop('medida_actual', None)
             await query.answer(
                 'Entrada caducada. Puedes retomarla en '
-                '/pendientes → Sin medida.',
+                'Menú → Verificación → Sin medida.',
                 show_alert=True,
             )
             return
@@ -458,7 +466,7 @@ async def _manejar_callback_medida(
             user_data,
             nota=(
                 'Entrada cancelada. Puedes retomarla en '
-                '/pendientes → Sin medida.'
+                'Menú → Verificación → Sin medida.'
             ),
         )
         return
@@ -469,7 +477,7 @@ async def _manejar_callback_medida(
             user_data.pop(f'medidas:{id_transaccion}', None)
             await query.answer(
                 'Esta lista caducó. Puedes retomar la medida en '
-                '/pendientes → Sin medida.',
+                'Menú → Verificación → Sin medida.',
                 show_alert=True,
             )
             return
@@ -495,7 +503,7 @@ async def _manejar_callback_medida(
             user_data.pop('medida_actual', None)
             await query.answer(
                 'Entrada caducada. Puedes retomarla en '
-                '/pendientes → Sin medida.',
+                'Menú → Verificación → Sin medida.',
                 show_alert=True,
             )
             return
@@ -664,7 +672,7 @@ async def _manejar_callback_medida(
             user_data,
             nota=(
                 'Medida aplazada. Puedes retomarla en '
-                '/pendientes → Sin medida.'
+                'Menú → Verificación → Sin medida.'
             ),
         )
         return
@@ -776,7 +784,7 @@ async def _manejar_callback_sin_medida(
             user_data.pop('medida_actual', None)
             await query.answer(
                 'Entrada caducada. Puedes retomarla en '
-                '/pendientes → Sin medida.',
+                'Menú → Verificación → Sin medida.',
                 show_alert=True,
             )
             return
@@ -785,7 +793,7 @@ async def _manejar_callback_sin_medida(
         await _mostrar_tarjeta_sin_medida(
             query, id_linea, int(estado.get('pagina', pagina)),
             'Entrada cancelada. Puedes retomarla en '
-            '/pendientes → Sin medida.',
+            'Menú → Verificación → Sin medida.',
         )
         return
     if accion == 'unit':
@@ -996,7 +1004,9 @@ async def cmd_start(
     _limpiar_espera_nombre(context)
     from src.bot.menu import TEXTO_AYUDA
 
-    await update.message.reply_text(TEXTO_AYUDA)
+    await update.message.reply_text(
+        TEXTO_AYUDA, reply_markup=_teclado_principal(),
+    )
 
 
 #----| Mostrar la ayuda
@@ -1012,7 +1022,9 @@ async def cmd_ayuda(
     _limpiar_espera_nombre(context)
     from src.bot.menu import TEXTO_AYUDA
 
-    await update.message.reply_text(TEXTO_AYUDA)
+    await update.message.reply_text(
+        TEXTO_AYUDA, reply_markup=_teclado_principal(),
+    )
 
 
 #----| Preparar una compra manual

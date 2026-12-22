@@ -11,7 +11,7 @@ Define el teclado principal, los botones de navegación y la edición segura de 
 
 
 # acciones.py
-Atiende los comandos `/menu` y `/reintentar` y enruta los botones de las secciones del menú.
+Atiende `/menu` y enruta los botones de estadísticas, verificación, tickets y compra. La sección **Tickets** contiene la revisión y el reintento de pendientes.
 
 `cmd_menu`: Muestra el menú principal al usuario autorizado.
 

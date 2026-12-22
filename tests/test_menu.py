@@ -7,8 +7,9 @@ from unittest.mock import AsyncMock, patch
 
 from src.bot import menu
 from config.settings import settings
-from src.bot.handlers import pendientes_listas
+from src.bot.handlers import pendientes_callbacks, pendientes_listas
 from src.bot.menu_handlers import acciones, texto
+from src.main import post_init
 
 
 def ejecutar(coro: Any) -> Any:
@@ -23,7 +24,12 @@ def update_callback(
         dato: str, user_id: int | None = None) -> tuple[Any, Any]:
     query = fake(
         data=dato,
-        message=fake(chat_id=10, message_id=20, reply_photo=AsyncMock()),
+        message=fake(
+            chat_id=10,
+            message_id=20,
+            reply_photo=AsyncMock(),
+            reply_text=AsyncMock(),
+        ),
         answer=AsyncMock(),
         edit_message_text=AsyncMock(),
     )
@@ -46,18 +52,30 @@ def test_menu_principal_solo_se_muestra_al_usuario_autorizado():
     assert texto == 'Menú principal:'
     botones = kwargs['reply_markup'].inline_keyboard
     assert [fila[0].callback_data for fila in botones] == [
-        'm:stats', 'm:verify', 'm:classify', 'm:review', 'm:compra', 'm:help',
+        'm:stats', 'm:verify', 'm:classify', 'm:tickets', 'm:compra', 'm:help',
     ]
     assert [fila[0].text for fila in botones][-2:] == [
         '🛒 Registrar compra', '❓ Ayuda',
     ]
 
 
+def test_ayuda_de_telegram_solo_muestra_comandos_no_cubiertos_por_menu():
+    bot = fake(set_my_commands=AsyncMock())
+    ejecutar(post_init(fake(bot=bot)))
+
+    comandos = [
+        comando.command
+        for comando in bot.set_my_commands.await_args.args[0]
+    ]
+    assert comandos == ['start', 'ayuda', 'menu', 'cancelar']
+
+
 def test_submenu_verificacion_muestra_opciones_en_orden():
     update, query = update_callback('m:verify')
+    query.message.text = 'Menú principal:'
     ejecutar(menu.manejar_callback_menu(update, fake(user_data={})))
 
-    botones = query.edit_message_text.await_args.kwargs[
+    botones = query.message.reply_text.await_args.kwargs[
         'reply_markup'
     ].inline_keyboard
     assert [fila[0].text for fila in botones] == [
@@ -65,7 +83,7 @@ def test_submenu_verificacion_muestra_opciones_en_orden():
         '✏️ Editar productos',
         '📏 Sin medida',
         '📦 Pendientes de productos',
-        '🏠 Menú',
+        '‹ Menú principal',
     ]
     assert [fila[0].callback_data for fila in botones] == [
         'm:verify:alias',
@@ -74,6 +92,22 @@ def test_submenu_verificacion_muestra_opciones_en_orden():
         'm:verify:producto',
         'm:home',
     ]
+
+
+def test_volver_a_verificacion_invalida_fichas_de_otros_flujos():
+    update, query = update_callback('m:verify')
+    contexto = fake(user_data={
+        'pendientes_revision': {'id': 12},
+        'medida_actual': {'id_linea': 23},
+        'ticket_revision': {'id_transaccion': 34},
+    })
+
+    ejecutar(menu.manejar_callback_menu(update, contexto))
+
+    assert 'pendientes_revision' not in contexto.user_data
+    assert 'medida_actual' not in contexto.user_data
+    assert 'ticket_revision' not in contexto.user_data
+    query.edit_message_text.assert_awaited_once()
 
 
 def test_selector_pendientes_usa_los_emojis_de_verificacion():
@@ -101,10 +135,12 @@ def test_ficha_verificacion_deja_navegacion_al_final():
 
     assert [[boton.text for boton in fila]
             for fila in teclado.inline_keyboard][-1] == [
-        '🏠 Menú', '⬅️ Volver',
+        '‹ Lista', '‹ Verificación',
     ]
     assert [[boton.callback_data for boton in fila]
-            for fila in teclado.inline_keyboard][-1] == ['m:home', 'd:list']
+            for fila in teclado.inline_keyboard][-1] == [
+        'd:list', 'm:verify',
+    ]
 
 
 def test_ficha_sin_medida_deja_navegacion_al_final():
@@ -127,25 +163,42 @@ def test_ficha_sin_medida_deja_navegacion_al_final():
     teclado = editar.await_args.args[2]
     assert [[boton.text for boton in fila]
             for fila in teclado.inline_keyboard][-1] == [
-        '🏠 Menú', '‹ Volver',
+        '‹ Lista', '‹ Verificación',
     ]
     assert [[boton.callback_data for boton in fila]
             for fila in teclado.inline_keyboard][-1] == [
-        'm:home', 'sm:list:2',
+        'sm:list:2', 'm:verify',
     ]
 
 
 def test_submenu_estadisticas_incluye_opciones_y_boton_menu():
     update, query = update_callback('m:stats')
+    query.message.text = 'Menú principal:'
     ejecutar(menu.manejar_callback_menu(update, fake(user_data={})))
-    texto = query.edit_message_text.await_args.args[0]
-    kwargs = query.edit_message_text.await_args.kwargs
+    texto = query.message.reply_text.await_args.args[0]
+    kwargs = query.message.reply_text.await_args.kwargs
     assert texto == 'Estadísticas:'
     botones = kwargs['reply_markup'].inline_keyboard
     assert [fila[0].callback_data for fila in botones] == [
-        'm:expense', 'm:category', 'm:store', 'm:price', 'm:home',
+        'm:expense', 'm:category', 'm:store', 'm:price_query',
+        'm:price', 'm:home',
     ]
-    assert botones[3][0].text == '💸 Más barato'
+    assert botones[3][0].text == '💶 Consultar precio'
+    assert botones[4][0].text == '💸 Más barato'
+
+
+def test_registrar_compra_crea_una_pantalla_nueva_bajo_el_menu():
+    update, query = update_callback('m:compra')
+    pantalla = fake(chat_id=10, message_id=30)
+    query.message.reply_text = AsyncMock(return_value=pantalla)
+    contexto = fake(user_data={})
+
+    ejecutar(menu.manejar_callback_menu(update, contexto))
+
+    query.message.reply_text.assert_awaited_once()
+    assert contexto.user_data['menu_compra']['chat_id'] == 10
+    assert contexto.user_data['menu_compra']['message_id'] == 30
+    query.edit_message_text.assert_not_awaited()
 
 
 def test_verificacion_abre_la_lista_con_tipo_seleccionado():
@@ -160,8 +213,176 @@ def test_estadisticas_muestra_periodos_y_volver_al_submenu():
     ejecutar(menu.manejar_callback_menu(update, fake(user_data={})))
     botones = query.edit_message_text.await_args.kwargs['reply_markup'].inline_keyboard
     assert [fila[0].callback_data for fila in botones] == [
-        'm:per:cat:0', 'm:per:cat:3', 'm:per:cat:6', 'm:per:cat:12', 'm:stats',
+        'm:per:cat:0', 'm:per:cat:3', 'm:per:cat:6', 'm:per:cat:12',
+        'm:periodo:custom:cat', 'm:stats',
     ]
+
+
+def test_periodo_personalizado_se_abre_desde_el_selector():
+    update, query = update_callback('m:periodo:custom:gasto')
+    contexto = fake(user_data={})
+
+    ejecutar(menu.manejar_callback_menu(update, contexto))
+
+    assert contexto.user_data['menu_periodo']['informe'] == 'gasto'
+    assert 'número de meses' in query.edit_message_text.await_args.args[0]
+    teclado = query.edit_message_text.await_args.kwargs['reply_markup']
+    assert teclado.inline_keyboard[0][0].callback_data == (
+        'm:periodo:back:gasto'
+    )
+
+
+def test_periodo_personalizado_acepta_meses_y_vuelve_a_resultados():
+    estado = {
+        'informe': 'cat',
+        'chat_id': 10,
+        'message_id': 20,
+        'expira_en': time.time() + 300,
+    }
+    contexto = fake(
+        user_data={'menu_periodo': estado},
+        bot=fake(edit_message_text=AsyncMock()),
+    )
+    update = fake(
+        effective_user=fake(id=settings.TELEGRAM_USER_ID),
+        message=fake(text='9', chat_id=10, reply_text=AsyncMock()),
+    )
+    with patch.object(
+        texto, '_ejecutar_periodo_personalizado', AsyncMock(),
+    ) as ejecutar_informe:
+        ejecutar(texto.manejar_texto_menu(update, contexto))
+
+    ejecutar_informe.assert_awaited_once_with(contexto, estado, 9)
+    assert 'menu_periodo' not in contexto.user_data
+
+
+def test_consulta_de_precio_del_menu_muestra_el_resultado_y_regresa():
+    update, query = update_callback('m:price_query')
+    contexto = fake(
+        user_data={},
+        bot=fake(edit_message_text=AsyncMock()),
+    )
+    ejecutar(menu.manejar_callback_menu(update, contexto))
+    assert 'menu_precio' in contexto.user_data
+
+    mensaje = fake(
+        text='leche en Tienda',
+        chat_id=10,
+        reply_text=AsyncMock(),
+    )
+    update_texto = fake(
+        effective_user=fake(id=settings.TELEGRAM_USER_ID),
+        message=mensaje,
+    )
+    with patch.object(
+        texto, '_consultar_precio',
+        AsyncMock(return_value='Precio de ejemplo'),
+    ) as consultar:
+        ejecutar(texto.manejar_texto_menu(update_texto, contexto))
+
+    consultar.assert_awaited_once_with('leche en Tienda')
+    argumentos = contexto.bot.edit_message_text.await_args.kwargs
+    assert argumentos['text'] == 'Precio de ejemplo'
+    assert argumentos['reply_markup'].inline_keyboard[0][0].callback_data == (
+        'm:stats'
+    )
+    assert 'menu_precio' not in contexto.user_data
+
+
+def test_busqueda_de_producto_del_menu_vuelve_a_la_lista_seleccionada():
+    contexto = fake(
+        user_data={
+            'menu_productos': {
+                'etapa': 'esperando',
+                'chat_id': 10,
+                'message_id': 20,
+                'expira_en': time.time() + 300,
+            },
+        },
+        bot=fake(edit_message_text=AsyncMock()),
+    )
+    update_texto = fake(
+        effective_user=fake(id=settings.TELEGRAM_USER_ID),
+        message=fake(text='leche', chat_id=10, reply_text=AsyncMock()),
+    )
+    productos = [{
+        'id_producto': 8,
+        'nombre_estandar': 'Leche entera',
+        'unidad_base': 'l',
+    }]
+    with patch.object(
+        texto, 'listar_productos_similares', return_value=productos,
+    ):
+        ejecutar(texto.manejar_texto_menu(update_texto, contexto))
+
+    estado = contexto.user_data['menu_productos']
+    teclado = contexto.bot.edit_message_text.await_args.kwargs['reply_markup']
+    assert teclado.inline_keyboard[0][0].callback_data == (
+        f'm:product:{estado["token"]}:8'
+    )
+
+    update, query = update_callback(
+        f'm:product:{estado["token"]}:8',
+    )
+    with patch.object(
+        texto, '_mostrar_detalle_pendiente', AsyncMock(),
+    ) as abrir:
+        ejecutar(menu.manejar_callback_menu(update, contexto))
+
+    abrir.assert_awaited_once_with(query, contexto, 'producto', 8, 0)
+    assert contexto.user_data['pendientes_revision']['origen'] == (
+        'menu_productos'
+    )
+
+
+def test_volver_de_ficha_retorna_a_la_busqueda_de_productos():
+    estado_busqueda = {
+        'etapa': 'resultados',
+        'consulta': 'leche',
+        'chat_id': 10,
+        'message_id': 20,
+        'expira_en': time.time() + 300,
+        'productos': [{
+            'id_producto': 8,
+            'nombre_estandar': 'Leche entera',
+            'unidad_base': 'l',
+        }],
+    }
+    contexto = fake(
+        user_data={
+            'menu_productos': estado_busqueda,
+            'pendientes_revision': {
+                'stage': 'detail',
+                'origen': 'menu_productos',
+                'tipo': 'producto',
+                'id_item': 8,
+                'pagina': 0,
+                'chat_id': 10,
+                'message_id': 20,
+                'expira_en': time.time() + 300,
+            },
+        },
+        bot=fake(edit_message_text=AsyncMock()),
+    )
+    update, query = update_callback('d:list')
+    with patch.object(
+        texto, 'listar_productos_similares', return_value=[{
+            'id_producto': 8,
+            'nombre_estandar': 'Leche entera actualizada',
+            'unidad_base': 'l',
+        }],
+    ) as buscar:
+        ejecutar(pendientes_callbacks.manejar_callback_pendientes(
+            update, contexto,
+        ))
+
+    buscar.assert_called_once_with('leche', 5)
+    assert 'pendientes_revision' not in contexto.user_data
+    teclado = contexto.bot.edit_message_text.await_args.kwargs['reply_markup']
+    assert teclado.inline_keyboard[0][0].text == (
+        'Leche entera actualizada · l'
+    )
+    assert query.answer.await_count == 1
 
 
 def test_clasificar_reutiliza_el_resumen_del_comando():
@@ -184,6 +405,16 @@ def test_menu_revisar_abre_lista_interactiva_de_tickets():
 
     mostrar.assert_awaited_once_with(query, user_data=context.user_data)
     query.edit_message_text.assert_not_awaited()
+
+
+def test_reintento_del_menu_no_muestra_exito_si_falla():
+    update, query = update_callback('m:retry')
+    with patch.object(
+        acciones, 'reintentar_pendientes_job', AsyncMock(return_value=False),
+    ):
+        ejecutar(menu.manejar_callback_menu(update, fake(user_data={})))
+
+    assert 'No se pudo completar' in query.edit_message_text.await_args.args[0]
 
 
 def test_mas_barato_del_menu_muestra_coincidencias_seleccionables():

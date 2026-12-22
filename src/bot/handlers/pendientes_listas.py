@@ -103,7 +103,9 @@ def _teclado_pendientes(
         )
     if fila_paginacion:
         botones.append(fila_paginacion)
-    botones.append([InlineKeyboardButton('‹ Menú', callback_data='m:home')])
+    botones.append([InlineKeyboardButton(
+        '‹ Verificación', callback_data='m:verify',
+    )])
     return InlineKeyboardMarkup(botones)
 
 
@@ -115,7 +117,15 @@ async def _mostrar_lista_pendientes(
         pagina, tipo,
     )
     if not filas:
-        await _editar_mensaje_seguro(query, 'No hay pendientes 🎉', InlineKeyboardMarkup([[InlineKeyboardButton('‹ Menú', callback_data='m:home')]]))
+        await _editar_mensaje_seguro(
+            query,
+            'No hay pendientes 🎉',
+            InlineKeyboardMarkup([[
+                InlineKeyboardButton(
+                    '‹ Verificación', callback_data='m:verify',
+                ),
+            ]]),
+        )
         return
     texto = lista_pendientes_con_ids(filas, pagina_actual)[0]
     await _editar_mensaje_seguro(
@@ -146,7 +156,15 @@ async def _mostrar_lista_sin_medida(
         query: Any, context: ContextTypes.DEFAULT_TYPE, pagina: int = 0) -> None:
     filas, pagina_actual, hay_siguiente = await _obtener_pagina_sin_medida(pagina)
     if not filas:
-        await _editar_mensaje_seguro(query, 'No hay líneas pendientes de medida.', InlineKeyboardMarkup([[InlineKeyboardButton('‹ Menú', callback_data='m:home')]]))
+        await _editar_mensaje_seguro(
+            query,
+            'No hay líneas pendientes de medida.',
+            InlineKeyboardMarkup([[
+                InlineKeyboardButton(
+                    '‹ Verificación', callback_data='m:verify',
+                ),
+            ]]),
+        )
         return
     botones = [[InlineKeyboardButton(
         f"{fila.get('nombre_original_ticket') or 'Línea'} · "
@@ -164,7 +182,9 @@ async def _mostrar_lista_sin_medida(
         ))
     if nav:
         botones.append(nav)
-    botones.append([InlineKeyboardButton('‹ Menú', callback_data='m:home')])
+    botones.append([InlineKeyboardButton(
+        '‹ Verificación', callback_data='m:verify',
+    )])
     await _editar_mensaje_seguro(
         query, formatear_lista_lineas_sin_medida(filas, pagina_actual),
         InlineKeyboardMarkup(botones),
@@ -217,9 +237,11 @@ async def _mostrar_tarjeta_sin_medida(
             '🗑 No volver a pedir', callback_data=f'sm:skip:{id_linea}',
         )],
         [
-            InlineKeyboardButton('🏠 Menú', callback_data='m:home'),
             InlineKeyboardButton(
-                '‹ Volver', callback_data=f'sm:list:{pagina}',
+                '‹ Lista', callback_data=f'sm:list:{pagina}',
+            ),
+            InlineKeyboardButton(
+                '‹ Verificación', callback_data='m:verify',
             ),
         ],
     ])
@@ -235,8 +257,14 @@ async def abrir_pendientes(destino: Any, tipo: str, pagina: int = 0) -> None:
         pagina, tipo,
     )
     texto = lista_pendientes_con_ids(filas, pagina_actual)[0]
-    teclado = (_teclado_pendientes(filas, pagina_actual, hay_siguiente, tipo)
-               if filas else InlineKeyboardMarkup([[InlineKeyboardButton('‹ Menú', callback_data='m:home')]]))
+    teclado = (
+        _teclado_pendientes(filas, pagina_actual, hay_siguiente, tipo)
+        if filas else InlineKeyboardMarkup([[
+            InlineKeyboardButton(
+                '‹ Verificación', callback_data='m:verify',
+            ),
+        ]])
+    )
     if hasattr(destino, 'edit_message_text'):
         await _editar_mensaje_seguro(destino, texto, teclado)
     else:
@@ -290,7 +318,8 @@ def _formatear_cantidad(valor: Any) -> str:
 def _teclado_detalle(
         tipo: str = 'producto',
         id_item: Optional[int] = None,
-        verificado: bool = False) -> InlineKeyboardMarkup:
+        verificado: bool = False,
+        origen: Optional[str] = None) -> InlineKeyboardMarkup:
     """Construye las acciones de un pendiente."""
     accion = ('✏️ Renombrar' if tipo == 'producto'
               else '🍎 Cambiar producto')
@@ -318,8 +347,13 @@ def _teclado_detalle(
     if tipo == 'producto':
         filas.append([InlineKeyboardButton('🔀 Fusionar en otro…', callback_data='d:merge')])
     filas.append([
-        InlineKeyboardButton('🏠 Menú', callback_data='m:home'),
-        InlineKeyboardButton('⬅️ Volver', callback_data='d:list'),
+        InlineKeyboardButton(
+            '‹ Resultados' if origen == 'menu_productos' else '‹ Lista',
+            callback_data='d:list',
+        ),
+        InlineKeyboardButton(
+            '‹ Verificación', callback_data='m:verify',
+        ),
     ])
     return InlineKeyboardMarkup(filas)
 
@@ -364,7 +398,8 @@ async def _mostrar_detalle_pendiente(
     )
     user_data = _obtener_user_data(context)
     #Así el flujo puede volver al mensaje y a la página desde la que se abrió.
-    user_data['pendientes_revision'] = {
+    estado_anterior = user_data.get('pendientes_revision', {})
+    estado_revision = {
         'stage': 'detail',
         'tipo': tipo,
         'id_item': id_item,
@@ -374,10 +409,15 @@ async def _mostrar_detalle_pendiente(
         'message_id': query.message.message_id,
         'expira_en': time.time() + CADUCIDAD_ESTADO_SEGUNDOS,
     }
+    if estado_anterior.get('origen') is not None:
+        estado_revision['origen'] = estado_anterior['origen']
+    user_data['pendientes_revision'] = estado_revision
     await _editar_mensaje_seguro(
         query,
         _texto_detalle_pendiente(detalle, formato),
-        _teclado_detalle(tipo, id_item, verificado),
+        _teclado_detalle(
+            tipo, id_item, verificado, estado_revision.get('origen'),
+        ),
     )
 
 
@@ -449,48 +489,4 @@ async def cmd_pendientes(
         logger.exception('[BOT] Error al listar pendientes de verificación')
         await update.message.reply_text(
             'No se pudieron consultar los pendientes de verificación.'
-        )
-
-
-#----| Marcar un pendiente como verificado
-async def cmd_verificado(
-        update: Update,
-        context: ContextTypes.DEFAULT_TYPE) -> None:
-    """Marca un alias o producto como verificado."""
-    if (update.effective_user is None
-            or update.effective_user.id != settings.TELEGRAM_USER_ID):
-        return
-    if update.message is None:
-        return
-    _limpiar_espera_nombre(context)
-    mensaje_uso: str = 'Uso: /verificado alias 123 o /verificado producto 45'
-    args = context.args or []
-    if len(args) != 2 or args[0] not in ('alias', 'producto'):
-        await update.message.reply_text(mensaje_uso)
-        return
-    try:
-        id_item: int = int(args[1])
-        if id_item <= 0:
-            raise ValueError('El identificador debe ser positivo')
-    except ValueError:
-        await update.message.reply_text(mensaje_uso)
-        return
-    try:
-        verificado: bool = await asyncio.to_thread(
-            marcar_verificado, args[0], id_item,
-        )
-        if verificado and args[0] == 'alias':
-            await asyncio.to_thread(recalcular_lineas_alias, id_item)
-        if verificado:
-            await update.message.reply_text(
-                f'{args[0].capitalize()} {id_item} marcado como verificado.'
-            )
-        else:
-            await update.message.reply_text(
-                f'No se encontró {args[0]} {id_item}.'
-            )
-    except Exception:
-        logger.exception('[BOT] Error al marcar elemento como verificado')
-        await update.message.reply_text(
-            'No se pudo marcar el elemento como verificado.'
         )

@@ -78,7 +78,7 @@ async def manejar_texto_producto(
         if _estado_caducado(compra):
             user_data.pop('compra_manual', None)
             await update.message.reply_text(
-                'Estado caducado. Inicia de nuevo con /compra.'
+                'Estado caducado. Abre «Registrar compra» desde el menú.'
             )
             return
         if compra.get('stage') == 'await_field':
@@ -108,7 +108,7 @@ async def manejar_texto_producto(
             user_data.pop('medida_actual', None)
             await update.message.reply_text(
                 'La entrada de medida caducó. Puedes retomarla en '
-                '/pendientes → Sin medida, sin reenviar el ticket.'
+                'Menú → Verificación → Sin medida, sin reenviar el ticket.'
             )
             return
         if medida.get('stage') == 'await_quantity':
@@ -176,7 +176,7 @@ async def manejar_texto_producto(
     if estado and _estado_caducado(estado):
         user_data.pop('pendientes_revision', None)
         await update.message.reply_text(
-            'Estado caducado. Abre de nuevo /pendientes.'
+            'La ficha caducó. Abre de nuevo Menú → Verificación.'
         )
         return
     if (
@@ -261,7 +261,7 @@ async def manejar_texto_producto(
             elif resultado == 'no_existe':
                 await _editar_mensaje_revision(
                     context, estado,
-                    'El producto ya no existe. Abre de nuevo /pendientes.',
+                    'El producto ya no existe. Abre Menú → Verificación.',
                     teclado_volver,
                 )
             else:
@@ -339,7 +339,7 @@ async def manejar_texto_producto(
             if resultado == 'no_existe':
                 await _editar_mensaje_revision(
                     context, estado,
-                    'La categoría ya no existe. Abre de nuevo /pendientes.',
+                    'La categoría ya no existe. Abre Menú → Verificación.',
                     teclado_volver,
                 )
                 return
