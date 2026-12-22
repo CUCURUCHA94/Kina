@@ -99,7 +99,7 @@ def main() -> None:
     )
     aplicacion.add_handler(
         CallbackQueryHandler(
-            manejar_callback_revision_ticket, pattern=r'^rt:',
+            manejar_callback_revision_ticket, pattern=r'^(rt|th):',
         ),
     )
     aplicacion.add_handler(

@@ -16,7 +16,8 @@ El menú principal ofrece:
 - **Estadísticas**: gastos mensuales, por categoría o por establecimiento, y consulta de precios.
 - **Verificación**: revisión de productos, alias y líneas sin medida.
 - **Clasificar**: intenta asignar productos a las líneas aún no clasificadas.
-- **Tickets**: permite revisar tickets y reintentar los que no se pudieron procesar.
+- **Tickets**: permite revisar tickets con descuadres, consultar los tickets ya
+subidos y reintentar los que no se pudieron procesar.
 - **Registrar compra**: inicia el registro de una compra escrita.
 - **Ayuda**: explica el menú y muestra sus opciones.
 
@@ -78,6 +79,13 @@ Pulsa **Clasificar** en el menú. Kina intenta relacionar las líneas de tickets
 ### Tickets por revisar
 
 Abre **Menú → Tickets → Revisar tickets** para ver los tickets marcados para revisión. Cada ticket muestra el total guardado, la suma de sus líneas y la diferencia. Ábrelo para consultar el comercio, la fecha y el detalle; puedes corregir el total o el texto, la cantidad, la unidad y el importe pagado de una línea. Los cambios se muestran antes de guardarse: **Guardar** actualiza el mismo ticket y **Cancelar** descarta la vista previa. Si la diferencia supera 0,05 €, el ticket continúa en revisión.
+
+### Historial de tickets
+
+Abre **Menú → Tickets → Ver tickets subidos** para navegar por los tickets
+procesados. La lista muestra fecha, comercio, total y estado; al abrir uno
+puedes consultar sus líneas. Esta vista es de solo lectura y no conserva la
+imagen original del ticket.
 
 ### Alias, productos y líneas sin medida
 

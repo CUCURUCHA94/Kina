@@ -73,6 +73,15 @@ def test_main_recupera_procesando_antes_de_job_y_polling():
         bot_main.main()
 
     assert orden == ['recuperar_procesando', 'run_repeating', 'run_polling']
+    handlers = [
+        llamada.args[0]
+        for llamada in aplicacion.add_handler.call_args_list
+    ]
+    handler_tickets = next(
+        handler for handler in handlers
+        if handler.callback is bot_main.manejar_callback_revision_ticket
+    )
+    assert handler_tickets.pattern.match('th:list:0')
 
 
 #----| Reinicio antes de guardar: el ticket recuperado se reintenta y guarda
