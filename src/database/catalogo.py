@@ -12,6 +12,10 @@ from src.utils.logger import logger_personalizado
 #----| Logger personalizado
 logger: logging.Logger = logger_personalizado('db-catalogo', 'catalogo.log')
 
+UMBRAL_SIMILITUD_PRODUCTOS = 0.3
+UMBRAL_SIMILITUD_ALIAS = 0.5
+MARGEN_SIMILITUD_AMBIGUA = 0.05
+
 
 ## -- ## -- ## -- ## --| HELPERS|-- ## -- ## -- ## -- ##
 
@@ -265,10 +269,10 @@ def listar_productos() -> List[Dict[str, Any]]:
 #----| Listar productos similares
 def listar_productos_similares(
         texto: str, limite: int = 5) -> List[Dict[str, Any]]:
-    """Devuelve productos cuyo nombre contiene el texto indicado.
+    """Devuelve coincidencias por subcadena y similitud trigram.
 
     Args:
-        texto: Subcadena a buscar, sin distinguir mayúsculas y minúsculas.
+        texto: Nombre parcial o aproximado del producto.
         limite: Número máximo de productos devueltos.
     Returns:
         Lista de productos con id_producto, nombre_estandar y unidad_base.
@@ -279,18 +283,105 @@ def listar_productos_similares(
         SELECT id_producto, nombre_estandar, unidad_base
         FROM kina.Productos
         WHERE nombre_estandar ILIKE %s
-        ORDER BY nombre_estandar
+            OR similarity(lower(nombre_estandar), lower(%s)) >= %s
+        ORDER BY (nombre_estandar ILIKE %s) DESC,
+            similarity(lower(nombre_estandar), lower(%s)) DESC,
+            nombre_estandar
         LIMIT %s;
     """
     try:
         with _obtener_cursor() as cur:
-            cur.execute(sql, (f'%{texto}%', limite))
+            patron = f'%{texto}%'
+            cur.execute(
+                sql,
+                (
+                    patron,
+                    texto,
+                    UMBRAL_SIMILITUD_PRODUCTOS,
+                    patron,
+                    texto,
+                    limite,
+                ),
+            )
             if cur.description is None:
                 return []
             cols = [desc[0] for desc in cur.description]
             return [dict(zip(cols, fila)) for fila in cur.fetchall()]
     except Exception as e:
         logger.error('[CATALOGO] --> Error al listar productos similares: %s', e)
+        raise
+
+
+#----| Buscar alias verificado por similitud
+def buscar_producto_por_alias_similar(
+        alias: str,
+        id_establecimiento: Optional[int]) -> Optional[Tuple[int, int]]:
+    """Busca un alias verificado similar sin resolver empates dudosos."""
+    sql = """
+        SELECT a.id_producto, a.id_alias,
+                similarity(a.alias, %s) AS similitud,
+                a.id_establecimiento
+        FROM kina.alias_productos a
+        JOIN kina.productos p ON p.id_producto = a.id_producto
+        WHERE a.verificado IS TRUE
+            AND p.verificado IS TRUE
+            AND (a.id_establecimiento = %s
+                OR a.id_establecimiento IS NULL)
+            AND similarity(a.alias, %s) >= %s
+        ORDER BY similitud DESC,
+            (a.id_establecimiento = %s) DESC,
+            a.id_alias;
+    """
+    try:
+        with _obtener_cursor() as cur:
+            cur.execute(
+                sql,
+                (
+                    alias,
+                    id_establecimiento,
+                    alias,
+                    UMBRAL_SIMILITUD_ALIAS,
+                    id_establecimiento,
+                ),
+            )
+            filas = cur.fetchall()
+            por_producto: dict[int, tuple[int, float, bool]] = {}
+            for id_producto, id_alias, similitud, id_est in filas:
+                es_local = id_est == id_establecimiento
+                anterior = por_producto.get(id_producto)
+                candidato = (id_alias, float(similitud), es_local)
+                if (
+                    anterior is None
+                    or candidato[1] > anterior[1]
+                    or (
+                        candidato[1] == anterior[1]
+                        and candidato[2]
+                        and not anterior[2]
+                    )
+                ):
+                    por_producto[id_producto] = candidato
+
+            candidatos = sorted(
+                (
+                    (id_producto, id_alias, similitud)
+                    for id_producto, (id_alias, similitud, _) in
+                    por_producto.items()
+                ),
+                key=lambda fila: (-fila[2], fila[0]),
+            )
+            if not candidatos:
+                return None
+            if (
+                len(candidatos) > 1
+                and candidatos[0][2] - candidatos[1][2]
+                < MARGEN_SIMILITUD_AMBIGUA
+            ):
+                return None
+            return candidatos[0][0], candidatos[0][1]
+    except Exception as e:
+        logger.error(
+            '[CATALOGO] --> Error al buscar alias similar: %s', e,
+        )
         raise
 
 

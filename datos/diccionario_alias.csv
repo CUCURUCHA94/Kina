@@ -1,7 +1,47 @@
 producto,unidad_base,alias,establecimiento,formato_modo,formato_cantidad,formato_unidad
+bolsa compra,ud,bolsa gadis 48x60,gadis lugo,fijo,1.000,ud
+salchichas frankfurt,kg,campo frankf 4x140,gadis lugo,fijo,0.560,kg
+cebolla,kg,ceboll butti 4u 1k,gadis lugo,fijo,1.000,kg
+chuletas de lomo de cerdo,kg,chul lomo cerdo,gadis lugo,variable,,
+costilla adobada de cerdo,kg,cost adobada cerdo,gadis lugo,variable,,
+curry,kg,curry ifa eliges,gadis lugo,fijo,0.045,kg
+discos desmaquillantes,ud,discos desmaq ifa,gadis lugo,fijo,120.000,ud
+empanada pollo y champinones,kg,emp pollo ch 500gr c,gadis lugo,fijo,0.500,kg
+espinaca,kg,espinaca ifa 300 g,gadis lugo,fijo,0.300,kg
+lavavajillas líquido,l,fairy ultra 654 ml,gadis lugo,fijo,0.654,l
+fresa,kg,fresa careada 1kg,gadis lugo,fijo,1.000,kg
+gnocchi,kg,gnocchi ifa eliges,gadis lugo,fijo,0.500,kg
+isotónica naranja light,l,isot nar light ifa,gadis lugo,fijo,1.000,l
+kefir natural,kg,kefir ifa natural,gadis lugo,fijo,0.500,kg
+nabo,kg,nabos bandeja 500g c,gadis lugo,fijo,0.500,kg
+papel higienico,ud,pap hig 2c ifa 24r,gadis lugo,fijo,24.000,ud
+pechuga de pollo,kg,pechuga de pollo e o,gadis lugo,variable,,
+queso cottage,kg,queso cottage ifa o,gadis lugo,fijo,0.200,kg
+queso fresco batido,kg,queso margui natur,gadis lugo,fijo,1.000,kg
+vermut rojo,l,yzaguirre rojo 1l o,gadis lugo,fijo,1.000,l
+cacao,kg,cacao taza ifa 400,gadis santiago,fijo,0.400,kg
+cebolla,kg,cebolla 1a kg,gadis santiago,variable,,
+champiñones,kg,champin bco b 600g,gadis santiago,fijo,0.600,kg
+churros,kg,churros ifa 500 g o,gadis santiago,fijo,0.500,kg
+pan,kg,fogacinos 110,gadis santiago,fijo,0.110,kg
+garbanzos cocidos,kg,garbanzos coc ifa,gadis santiago,fijo,0.560,kg
+yogur griego natural light,kg,grieg nat lig ifa,gadis santiago,fijo,1.000,kg
+isotónica limón light,l,isot limon light i,gadis santiago,fijo,1.000,l
+lentejas pardas,kg,lentej pard ex ifa,gadis santiago,fijo,1.000,kg
+mermelada melocotón 0%,kg,merm meloc 0 ifa,gadis santiago,fijo,0.350,kg
+patata,kg,patata granel kilo,gadis santiago,variable,,
+pechuga de pavo lonchas,kg,pech pavo family,gadis santiago,fijo,0.400,kg
+pechuga de pollo,kg,pechuga de pollo e o,gadis santiago,variable,,
+queso azul,kg,queso azul spiga,gadis santiago,fijo,0.200,kg
+mozzarella rallada,kg,rall mozarella ifa o,gadis santiago,fijo,0.200,kg
+queso untar light,kg,san millan 0 175g,gadis santiago,fijo,0.175,kg
+queso untar light,kg,san millan 0 175g o,gadis santiago,fijo,0.175,kg
+tacos jamón,kg,tacos jamon ifa,gadis santiago,fijo,0.200,kg
+tomate frito,kg,tomate frito ifa e,gadis santiago,fijo,0.560,kg
 ajo blanco,kg,ajo blanco,lidl supermercados s.a.u.,variable,,
 atún claro natural,kg,atun claro natural,lidl supermercados s.a.u.,fijo,0.480,kg
 banana,kg,banana,lidl supermercados s.a.u.,variable,,
+bebida isotónica,l,bebida isotonica,lidl supermercados s.a.u.,fijo,1.000,l
 berenjena,kg,berenjena,lidl supermercados s.a.u.,variable,,
 cebolla roja,kg,cebolla roja,lidl supermercados s.a.u.,variable,,
 chicles sin azúcar,ud,chicles sin azucar,lidl supermercados s.a.u.,fijo,70.000,ud
@@ -10,9 +50,11 @@ cornflakes,kg,cornflakes,lidl supermercados s.a.u.,fijo,0.500,kg
 gorgonzola dop,kg,gorgonzola dop,lidl supermercados s.a.u.,fijo,0.200,kg
 yogur griego natural light,kg,griego natural light,lidl supermercados s.a.u.,fijo,1.000,kg
 jamón cocido extra,kg,jamon cocido extra,lidl supermercados s.a.u.,fijo,0.400,kg
+mayonesa,l,ligeresa salsa fina,lidl supermercados s.a.u.,fijo,0.425,l
 macarrones,kg,macarron no6,lidl supermercados s.a.u.,fijo,1.000,kg
 mango,kg,mango,lidl supermercados s.a.u.,variable,,
 papel de cocina,ud,mega rollo absorben,lidl supermercados s.a.u.,fijo,1.000,ud
+mora,kg,mora,lidl supermercados s.a.u.,fijo,0.200,kg
 naranja,kg,naranja 2 kg malla,lidl supermercados s.a.u.,fijo,2.000,kg
 nuez natural,kg,nuez natural,lidl supermercados s.a.u.,fijo,0.200,kg
 leche desnatada,l,pack leche desnatada,lidl supermercados s.a.u.,fijo,6.000,l

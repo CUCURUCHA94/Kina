@@ -17,7 +17,10 @@ from src.database.transacciones import (
     insertar_transaccion,
     obtener_id_transaccion_por_hash,
 )
-from src.database.catalogo import buscar_producto_por_alias
+from src.database.catalogo import (
+    buscar_producto_por_alias,
+    buscar_producto_por_alias_similar,
+)
 from src.ia.extraccion import extraer_ticket
 from src.servicios.normalizacion import normalizar_texto
 from src.utils.logger import logger_personalizado
@@ -243,6 +246,11 @@ def procesar_ticket(
                         nombre_norm, id_establecimiento,
                     )
                 )
+                if coincidencia is None:
+                    coincidencia = buscar_producto_por_alias_similar(
+                        nombre_norm,
+                        id_establecimiento,
+                    )
                 if coincidencia is not None:
                     id_producto, id_alias = coincidencia
                 else:

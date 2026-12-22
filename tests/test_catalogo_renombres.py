@@ -8,14 +8,19 @@ from src.database import catalogo
 
 class CursorFalso:
     def __init__(self, filas):
-        self.filas = iter(filas)
+        self.filas = list(filas)
+        self.resultados = iter(self.filas)
         self.consultas = []
+        self.description = [('id_producto',), ('nombre_estandar',), ('unidad_base',)]
 
     def execute(self, sql, parametros=None):
         self.consultas.append((sql, parametros))
 
     def fetchone(self):
-        return next(self.filas)
+        return next(self.resultados)
+
+    def fetchall(self):
+        return self.filas
 
 
 @contextmanager
@@ -83,3 +88,48 @@ def test_renombrar_producto_ok_duplicado_y_no_existe():
 def test_renombrar_producto_vacio():
     with pytest.raises(ValueError):
         catalogo.renombrar_producto(1, ' !!! ')
+
+
+def test_buscar_productos_similares_incluye_coincidencias_trigram():
+    cursor = CursorFalso([(1, 'mora', 'kg')])
+    with usar_cursor(cursor):
+        resultado = catalogo.listar_productos_similares('moras')
+
+    assert resultado == [{
+        'id_producto': 1,
+        'nombre_estandar': 'mora',
+        'unidad_base': 'kg',
+    }]
+    sql, parametros = cursor.consultas[0]
+    assert 'similarity(lower(nombre_estandar), lower(%s)) >= %s' in sql
+    assert parametros == ('%moras%', 'moras', 0.3, '%moras%', 'moras', 5)
+
+
+def test_alias_similar_verificado_resuelve_el_mejor_candidato():
+    cursor = CursorFalso([
+        (7, 12, 0.57, 4),
+        (8, 13, 0.50, 4),
+    ])
+    with usar_cursor(cursor):
+        resultado = catalogo.buscar_producto_por_alias_similar(
+            'moras', 4,
+        )
+
+    assert resultado == (7, 12)
+    sql, parametros = cursor.consultas[0]
+    assert 'a.verificado IS TRUE' in sql
+    assert 'p.verificado IS TRUE' in sql
+    assert parametros == ('moras', 4, 'moras', 0.5, 4)
+
+
+def test_alias_similar_no_resuelve_si_hay_empate_aproximado():
+    cursor = CursorFalso([
+        (7, 12, 0.57, 4),
+        (8, 13, 0.54, 4),
+    ])
+    with usar_cursor(cursor):
+        resultado = catalogo.buscar_producto_por_alias_similar(
+            'moras', 4,
+        )
+
+    assert resultado is None

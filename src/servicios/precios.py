@@ -10,6 +10,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from src.database.catalogo import (
     buscar_producto_por_alias_verificado,
     listar_productos,
+    listar_productos_similares,
 )
 from src.database.conexdb import gestionar_conexion
 from src.ia.cliente import llamar_groq
@@ -188,6 +189,16 @@ def responder_consulta(texto: str) -> str:
         return 'No he podido identificar el producto de la consulta.'
     resultado_producto = resolver_producto(producto)
     if resultado_producto is None:
+        sugerencias = listar_productos_similares(producto, 5)
+        if sugerencias:
+            opciones = '\n'.join(
+                f'· {fila["nombre_estandar"]} ({fila["unidad_base"]})'
+                for fila in sugerencias
+            )
+            return (
+                f'No puedo identificar con seguridad «{producto}» '
+                f'en el catálogo.\n¿Quizá buscabas uno de estos?\n{opciones}'
+            )
         return (
             f'No puedo identificar con seguridad «{producto}» '
             'en el catálogo.'

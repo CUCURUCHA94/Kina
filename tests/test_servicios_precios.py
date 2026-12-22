@@ -258,6 +258,29 @@ def test_responder_consulta_informa_compras_sin_medida():
     assert cursor.consultas[1][1] == (7,)
 
 
+def test_responder_consulta_sugiere_producto_por_nombre_parecido():
+    with (
+        patch.object(
+            precios, 'interpretar_consulta',
+            return_value={'producto': 'moras', 'establecimiento': None},
+        ),
+        patch.object(precios, 'resolver_producto', return_value=None),
+        patch.object(
+            precios, 'listar_productos_similares',
+            return_value=[{
+                'id_producto': 7,
+                'nombre_estandar': 'mora',
+                'unidad_base': 'kg',
+            }],
+        ),
+    ):
+        respuesta = precios.responder_consulta('precio de moras')
+
+    assert 'No puedo identificar con seguridad «moras»' in respuesta
+    assert '¿Quizá buscabas uno de estos?' in respuesta
+    assert '· mora (kg)' in respuesta
+
+
 def test_precio_mas_barato_filtra_tienda_y_unidad_antes_del_minimo():
     filas = [
         {

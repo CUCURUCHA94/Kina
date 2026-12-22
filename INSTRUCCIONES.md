@@ -74,7 +74,14 @@ meses.
 
 ### Clasificación de líneas
 
-Pulsa **Clasificar** en el menú. Kina intenta relacionar las líneas de tickets con productos conocidos y presenta un resumen del resultado.
+Al subir un ticket, Kina prueba primero los alias exactos del establecimiento
+y los alias generales. Si no encuentra uno, intenta una coincidencia similar
+solo con alias y productos verificados; si la coincidencia es dudosa, la línea
+queda para clasificar con IA. Pulsa **Clasificar** en el menú para reintentar
+las líneas pendientes.
+
+En las búsquedas de productos también se muestran sugerencias por nombres
+parecidos; elige una para confirmar el producto.
 
 ### Tickets por revisar
 
