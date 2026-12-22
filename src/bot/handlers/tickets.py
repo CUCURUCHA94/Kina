@@ -20,7 +20,11 @@ from src.bot.formateo import (
     lista_tickets_revisar,
 )
 from src.database.conexdb import gestionar_conexion
-from src.database.transacciones import listar_transacciones_revisar
+from src.database.transacciones import (
+    listar_tickets_subidos,
+    listar_transacciones_revisar,
+    obtener_detalle_ticket_subido,
+)
 from src.database.tickets_pendientes import (
     crear_pendiente,
     marcar_procesado,
@@ -127,6 +131,151 @@ async def mostrar_tickets_revisar(
             'message_id': mensaje.message_id,
             'expira_en': time.time() + 900,
         }
+
+
+#----| Crear teclado del historial de tickets
+def _teclado_tickets_subidos(
+        filas: list[dict[str, Any]],
+        offset: int,
+        hay_siguiente: bool) -> InlineKeyboardMarkup:
+    botones = [
+        [InlineKeyboardButton(
+            f'#{fila["id_transaccion"]} · '
+            f'{fila.get("nombre_establecimiento") or "Comercio desconocido"}',
+            callback_data=f'th:open:{fila["id_transaccion"]}',
+        )]
+        for fila in filas
+    ]
+    navegacion = []
+    if offset > 0:
+        navegacion.append(InlineKeyboardButton(
+            '‹ Anterior',
+            callback_data=f'th:list:{max(0, offset - 10)}',
+        ))
+    if hay_siguiente:
+        navegacion.append(InlineKeyboardButton(
+            'Siguiente ›',
+            callback_data=f'th:list:{offset + 10}',
+        ))
+    if navegacion:
+        botones.append(navegacion)
+    botones.append([InlineKeyboardButton(
+        '‹ Tickets', callback_data='m:tickets',
+    )])
+    return InlineKeyboardMarkup(botones)
+
+
+#----| Mostrar lista del historial de tickets
+async def mostrar_tickets_subidos(
+        destino: Any,
+        offset: int = 0,
+        mensaje_nuevo: bool = False,
+        user_data: dict[str, Any] | None = None) -> None:
+    resultados = await asyncio.to_thread(
+        listar_tickets_subidos, 11, offset,
+    )
+    hay_siguiente = len(resultados) > 10
+    filas = resultados[:10]
+    if not filas:
+        texto = 'Todavía no hay tickets subidos.'
+    else:
+        lineas = ['Tickets subidos:']
+        for fila in filas:
+            estado = (
+                'Pendiente de revisión'
+                if fila.get('estado') == 'revisar'
+                else 'Procesado'
+            )
+            establecimiento = (
+                fila.get('nombre_establecimiento')
+                or 'Comercio desconocido'
+            )
+            lineas.append(
+                f'#{fila["id_transaccion"]} · '
+                f'{fila.get("fecha_hora")} · '
+                f'{establecimiento} · '
+                f'{_formatear_importe(fila["importe_total"])} € · '
+                f'{estado}'
+            )
+        texto = '\n'.join(lineas)
+    teclado = _teclado_tickets_subidos(filas, offset, hay_siguiente)
+    if mensaje_nuevo:
+        mensaje = await destino.reply_text(texto, reply_markup=teclado)
+    else:
+        await _editar_mensaje_seguro(destino, texto, teclado)
+        mensaje = getattr(destino, 'message', None)
+    if user_data is not None and mensaje is not None:
+        user_data['tickets_historial_lista'] = {
+            'offset': offset,
+            'chat_id': mensaje.chat_id,
+            'message_id': mensaje.message_id,
+            'expira_en': time.time() + 900,
+        }
+
+
+#----| Mostrar detalle de un ticket subido
+async def mostrar_detalle_ticket_subido(
+        destino: Any,
+        id_transaccion: int,
+        lista_offset: int = 0,
+        chat_id: int | None = None,
+        message_id: int | None = None) -> None:
+    ticket = await asyncio.to_thread(
+        obtener_detalle_ticket_subido, id_transaccion,
+    )
+    if ticket is None:
+        await _editar_mensaje_seguro(
+            destino,
+            'Este ticket ya no está disponible.',
+            InlineKeyboardMarkup([[InlineKeyboardButton(
+                '‹ Lista',
+                callback_data=f'th:list:{lista_offset}',
+            )]]),
+            **({'chat_id': chat_id, 'message_id': message_id}
+               if chat_id is not None and message_id is not None else {}),
+        )
+        return
+    estado = (
+        'Pendiente de revisión'
+        if ticket.get('estado') == 'revisar'
+        else 'Procesado'
+    )
+    texto = (
+        f'Ticket #{ticket["id_transaccion"]}\n'
+        f'Comercio: {ticket.get("nombre_establecimiento") or "Sin identificar"}\n'
+        f'Fecha: {ticket.get("fecha_hora")}\n'
+        f'Total: {_formatear_importe(ticket["importe_total"])} €\n'
+        f'Estado: {estado}'
+    )
+    if ticket['lineas']:
+        detalle_lineas = []
+        for linea in ticket['lineas']:
+            nombre = (
+                linea.get('nombre_producto')
+                or linea.get('nombre_original_ticket')
+                or 'Línea sin nombre'
+            )
+            cantidad = (
+                f'{linea["cantidad"]} '
+                f'{linea.get("unidad_medida") or ""}'
+            ).strip()
+            detalle_lineas.append(
+                f'#{linea["id_linea"]} · {nombre} · {cantidad} · '
+                f'{_formatear_importe(linea["importe_linea"])} €'
+            )
+        texto += '\n\nLíneas:\n' + '\n'.join(detalle_lineas)
+    else:
+        texto += '\n\nNo hay líneas guardadas.'
+    await _editar_mensaje_seguro(
+        destino,
+        texto,
+        InlineKeyboardMarkup([[
+            InlineKeyboardButton(
+                '‹ Lista',
+                callback_data=f'th:list:{lista_offset}',
+            ),
+        ]]),
+    )
 
 
 #----| Preparar valores de vista previa del ticket
@@ -284,6 +433,48 @@ async def manejar_callback_revision_ticket(
     user_data = _obtener_user_data(context)
     respuesta_enviada = False
     try:
+        if len(partes) == 3 and partes[0] == 'th' and partes[1] == 'list':
+            user_data.pop('tickets_historial_lista', None)
+            await query.answer()
+            respuesta_enviada = True
+            await mostrar_tickets_subidos(
+                query, int(partes[2]), user_data=user_data,
+            )
+            return
+        if len(partes) == 3 and partes[0] == 'th' and partes[1] == 'open':
+            id_transaccion = int(partes[2])
+            estado_lista = user_data.get('tickets_historial_lista', {})
+            if (
+                _estado_caducado(estado_lista)
+                or estado_lista.get('chat_id') != query.message.chat_id
+                or estado_lista.get('message_id') != query.message.message_id
+            ):
+                await query.answer(
+                    'La lista caducó. Abre Menú → Tickets → Ver tickets subidos.',
+                    show_alert=True,
+                )
+                return
+            filas_actuales = await asyncio.to_thread(
+                listar_tickets_subidos,
+                11,
+                int(estado_lista.get('offset', 0)),
+            )
+            if id_transaccion not in {
+                int(fila['id_transaccion']) for fila in filas_actuales[:10]
+            }:
+                await query.answer(
+                    'Este ticket ya no está en la lista actual.',
+                    show_alert=True,
+                )
+                return
+            await query.answer()
+            respuesta_enviada = True
+            await mostrar_detalle_ticket_subido(
+                query,
+                id_transaccion,
+                lista_offset=int(estado_lista.get('offset', 0)),
+            )
+            return
         if len(partes) == 3 and partes[1] == 'list':
             user_data.pop('ticket_revision', None)
             await query.answer()

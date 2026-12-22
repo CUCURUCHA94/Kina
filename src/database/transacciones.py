@@ -435,6 +435,90 @@ def obtener_transacciones(fecha_desde: str, fecha_hasta: str,
         raise
 
 
+#----| Listar tickets subidos
+def listar_tickets_subidos(
+        limite: int = 50, offset: int = 0) -> List[Dict[str, Any]]:
+    """Devuelve tickets subidos, más recientes primero."""
+    sql = """
+        SELECT t.id_transaccion, t.fecha_hora, t.importe_total, t.estado,
+                t.origen, e.nombre AS nombre_establecimiento,
+                COALESCE((
+                    SELECT COUNT(*)
+                    FROM kina.lineas_ticket l
+                    WHERE l.id_transaccion = t.id_transaccion
+                ), 0) AS numero_lineas
+        FROM kina.transacciones t
+        LEFT JOIN kina.establecimientos e
+            ON t.id_establecimiento = e.id_establecimiento
+        WHERE t.tiene_ticket = TRUE
+            AND t.origen = 'ticket'
+        ORDER BY t.fecha_hora DESC
+        LIMIT %s OFFSET %s;
+    """
+    try:
+        with _obtener_cursor() as cur:
+            cur.execute(sql, (limite, max(0, offset)))
+            if cur.description is None:
+                return []
+            cols = [desc[0] for desc in cur.description]
+            return [dict(zip(cols, fila)) for fila in cur.fetchall()]
+    except Exception as e:
+        logger.error('[LISTAR_TICKETS_SUBIDOS] --> error: %s', e)
+        raise
+
+
+#----| Obtener detalle de ticket subido
+def obtener_detalle_ticket_subido(
+        id_transaccion: int) -> Optional[Dict[str, Any]]:
+    """Obtiene una transacción de ticket y sus líneas."""
+    sql_ticket = """
+        SELECT t.id_transaccion, t.fecha_hora, t.importe_total, t.estado,
+                t.tiene_ticket, t.origen,
+                e.nombre AS nombre_establecimiento
+        FROM kina.transacciones t
+        LEFT JOIN kina.establecimientos e
+            ON t.id_establecimiento = e.id_establecimiento
+        WHERE t.id_transaccion = %s
+            AND t.tiene_ticket = TRUE
+            AND t.origen = 'ticket';
+    """
+    sql_lineas = """
+        SELECT l.id_linea, l.nombre_original_ticket, l.cantidad,
+                l.unidad_medida, l.importe_linea, l.cantidad_medida,
+                l.unidad_base, l.precio_por_base,
+                p.nombre_estandar AS nombre_producto
+        FROM kina.lineas_ticket l
+        LEFT JOIN kina.productos p ON p.id_producto = l.id_producto
+        WHERE l.id_transaccion = %s
+        ORDER BY l.id_linea;
+    """
+    try:
+        with gestionar_conexion() as conexion:
+            with conexion.cursor() as cursor:
+                cursor.execute(sql_ticket, (id_transaccion,))
+                fila = cursor.fetchone()
+                if fila is None or cursor.description is None:
+                    return None
+                columnas = [desc[0] for desc in cursor.description]
+                ticket = dict(zip(columnas, fila))
+                cursor.execute(sql_lineas, (id_transaccion,))
+                if cursor.description is None:
+                    raise RuntimeError(
+                        'No se pudieron leer las líneas del ticket',
+                    )
+                columnas_linea = [
+                    desc[0] for desc in cursor.description
+                ]
+                ticket['lineas'] = [
+                    dict(zip(columnas_linea, linea))
+                    for linea in cursor.fetchall()
+                ]
+                return ticket
+    except Exception as e:
+        logger.error('[OBTENER_DETALLE_TICKET_SUBIDO] --> error: %s', e)
+        raise
+
+
 #----| Listar transacciones para revisar
 def listar_transacciones_revisar(
         limite: int = 50, offset: int = 0) -> List[Dict[str, Any]]:

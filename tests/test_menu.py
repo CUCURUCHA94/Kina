@@ -183,8 +183,41 @@ def test_submenu_estadisticas_incluye_opciones_y_boton_menu():
         'm:expense', 'm:category', 'm:store', 'm:price_query',
         'm:price', 'm:home',
     ]
+    assert botones[0][0].text == '📅 Gasto mensual'
+    assert botones[1][0].text == '🏷️ Por categoría'
+    assert botones[2][0].text == '🏪 Por establecimiento'
     assert botones[3][0].text == '💶 Consultar precio'
     assert botones[4][0].text == '💸 Más barato'
+
+
+def test_submenu_tickets_muestra_historial_y_revision():
+    update, query = update_callback('m:tickets')
+    query.message.text = 'Menú principal:'
+    ejecutar(menu.manejar_callback_menu(update, fake(user_data={})))
+
+    botones = query.message.reply_text.await_args.kwargs[
+        'reply_markup'
+    ].inline_keyboard
+    assert [fila[0].text for fila in botones] == [
+        '📋 Revisar tickets',
+        '🗂️ Ver tickets subidos',
+        '🔄 Reintentar pendientes',
+        '‹ Menú',
+    ]
+
+
+def test_historial_tickets_abre_la_lista_paginas():
+    update, query = update_callback('m:tickets_hist')
+    contexto = fake(user_data={})
+    with patch.object(
+        acciones, 'mostrar_tickets_subidos', AsyncMock(),
+    ) as mostrar:
+        ejecutar(menu.manejar_callback_menu(update, contexto))
+
+    mostrar.assert_awaited_once_with(
+        query,
+        user_data=contexto.user_data,
+    )
 
 
 def test_registrar_compra_crea_una_pantalla_nueva_bajo_el_menu():

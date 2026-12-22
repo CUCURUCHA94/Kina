@@ -38,6 +38,7 @@ from src.bot.handlers.pendientes_listas import (
 from src.bot.handlers.tickets import (
     _clasificar_y_resumir,
     mostrar_tickets_revisar,
+    mostrar_tickets_subidos,
     reintentar_pendientes_job,
 )
 from src.bot.handlers.common import _obtener_user_data
@@ -47,10 +48,14 @@ from src.bot.handlers.common import _obtener_user_data
 #----| Construir el teclado de estadísticas
 def _teclado_estadisticas() -> InlineKeyboardMarkup:
     return _teclado_volver_menu([
-        [InlineKeyboardButton('Gasto mensual', callback_data='m:expense')],
-        [InlineKeyboardButton('Por categoría', callback_data='m:category')],
         [InlineKeyboardButton(
-            'Por establecimiento', callback_data='m:store',
+            '📅 Gasto mensual', callback_data='m:expense',
+        )],
+        [InlineKeyboardButton(
+            '🏷️ Por categoría', callback_data='m:category',
+        )],
+        [InlineKeyboardButton(
+            '🏪 Por establecimiento', callback_data='m:store',
         )],
         [InlineKeyboardButton(
             '💶 Consultar precio', callback_data='m:price_query',
@@ -64,6 +69,9 @@ def _teclado_tickets() -> InlineKeyboardMarkup:
     return _teclado_volver_menu([
         [InlineKeyboardButton(
             '📋 Revisar tickets', callback_data='m:review',
+        )],
+        [InlineKeyboardButton(
+            '🗂️ Ver tickets subidos', callback_data='m:tickets_hist',
         )],
         [InlineKeyboardButton(
             '🔄 Reintentar pendientes', callback_data='m:retry',
@@ -134,6 +142,7 @@ async def manejar_callback_menu(
     ):
         for clave in (
             'ticket_revision', 'tickets_revision_lista',
+            'tickets_historial_lista',
             'pendientes_revision', 'medida_actual', 'sin_medida_lista',
         ):
             context.user_data.pop(clave, None)
@@ -248,6 +257,11 @@ async def manejar_callback_menu(
             return
         if dato == 'm:review':
             await mostrar_tickets_revisar(
+                query, user_data=_obtener_user_data(context),
+            )
+            return
+        if dato == 'm:tickets_hist':
+            await mostrar_tickets_subidos(
                 query, user_data=_obtener_user_data(context),
             )
             return
