@@ -11,7 +11,7 @@ from telegram import Update, InlineKeyboardMarkup, InlineKeyboardButton
 from telegram.ext import ContextTypes
 #--| Mis imports
 from config.settings import settings
-from src.bot.formateo import formatear_borrador
+from src.bot.formateo import _formatear_importe, formatear_borrador
 from src.database.catalogo import (
     obtener_formato_alias,
     ultima_medida_alias,
@@ -48,6 +48,53 @@ from src.bot.handlers.pendientes_listas import (
 )
 
 
+#----| Listar unidades compatibles con la unidad base
+def _unidades_compatibles(unidad_base: Optional[str]) -> list[str]:
+    unidades = {
+        'kg': ('kg', 'g'),
+        'l': ('l', 'ml'),
+        'ud': ('ud',),
+    }
+    return list(unidades.get(unidad_base or '', ()))
+
+
+#----| Validar que el botón pertenece al mensaje activo
+def _vista_medida_vigente(query: Any, estado: dict[str, Any]) -> bool:
+    mensaje = getattr(query, 'message', None)
+    if mensaje is None:
+        return False
+    return (
+        estado.get('chat_id') is None
+        or (
+            estado.get('chat_id') == mensaje.chat_id
+            and estado.get('message_id') == mensaje.message_id
+        )
+    )
+
+
+#----| Formatear contexto de la medida
+def _texto_contexto_medida(fila: dict[str, Any]) -> str:
+    producto = fila.get('nombre_producto')
+    unidad_base = fila.get('unidad_base_producto')
+    texto_ticket = fila.get('nombre_original_ticket') or 'línea sin texto'
+    if not fila.get('id_producto') or unidad_base not in ('kg', 'l', 'ud'):
+        return (
+            f'Texto del ticket: {texto_ticket}\n'
+            'No hay un producto vinculado; clasifica la línea antes de '
+            'registrar una medida.'
+        )
+    unidades = ', '.join(_unidades_compatibles(str(unidad_base)))
+    return (
+        f'Producto: {producto}\n'
+        f'Texto del ticket: {texto_ticket}\n'
+        f'Importe pagado: {_formatear_importe(fila.get("importe_linea"))} €\n'
+        f'Qué medir: la cantidad comprada de este producto ({unidad_base}).\n'
+        'Para qué: calcular su precio de referencia por unidad base; '
+        'el importe pagado no es ese precio.\n'
+        f'Unidad admitida: {unidades}.'
+    )
+
+
 
 #----| Obtener las líneas a las que se debe preguntar su medida
 def _lineas_a_preguntar_por_medida(
@@ -81,22 +128,25 @@ def _teclado_medidas(
     for linea in lineas:
         id_linea = int(linea['id_linea'])
         ultima = linea.get('ultima_medida')
-        if ultima is not None:
+        if (
+            ultima is not None
+            and ultima.get('unidad_base') == linea.get('unidad_base_producto')
+        ):
             cantidad = _formatear_cantidad(ultima['cantidad_medida'])
             unidad = str(ultima['unidad_base'])
             botones.append([InlineKeyboardButton(
-                f'Usar el anterior ({cantidad} {unidad})',
+                f'↩️ Usar anterior ({cantidad} {unidad})',
                 callback_data=(
                     f'med:prev:{id_transaccion}:{id_linea}'
                 ),
             )])
         botones.append([
             InlineKeyboardButton(
-                'Introducir medida',
+                '✏️ Escribir medida',
                 callback_data=f'med:new:{id_transaccion}:{id_linea}',
             ),
             InlineKeyboardButton(
-                'Dejar para luego',
+                '⏭ Dejar para luego',
                 callback_data=f'med:none:{id_transaccion}:{id_linea}',
             ),
         ])
@@ -142,9 +192,9 @@ async def _mostrar_pagina_medidas(
         teclado = None
     else:
         texto = '\n'.join(
-            f"{indice + 1 + pagina * 5}. "
-            f"{linea.get('nombre_original_ticket') or 'Línea'} "
-            f"({linea.get('importe_linea', 0)} €)"
+            f'{indice + 1 + pagina * 5}. '
+            f'{linea.get("nombre_original_ticket") or "Línea"} '
+            f'(pagado {_formatear_importe(linea.get("importe_linea"))} €)'
             for indice, linea in enumerate(lineas_pagina)
         )
         if nota:
@@ -153,14 +203,25 @@ async def _mostrar_pagina_medidas(
             lineas_pagina, id_transaccion, pagina, paginas,
         )
     if mensaje_nuevo:
-        await destino.send_message(
+        mensaje = await destino.send_message(
             chat_id=chat_id, text=texto, reply_markup=teclado,
         )
     else:
+        mensaje = getattr(destino, 'message', None)
         await _editar_mensaje_seguro(destino, texto, teclado)
+    chat_id_estado = (
+        getattr(mensaje, 'chat_id', None)
+        if mensaje is not None else estado_pagina.get('chat_id')
+    )
+    message_id_estado = (
+        getattr(mensaje, 'message_id', None)
+        if mensaje is not None else estado_pagina.get('message_id')
+    )
     user_data[f'medidas:{id_transaccion}'] = {
         'pagina': pagina,
         'omitidas': estado_pagina.get('omitidas', []),
+        'chat_id': chat_id_estado,
+        'message_id': message_id_estado,
         'expira_en': time.time() + CADUCIDAD_ESTADO_SEGUNDOS,
     }
 
@@ -377,6 +438,7 @@ async def _manejar_callback_medida(
         id_linea = int(partes[3])
         estado = user_data.get('medida_actual', {})
         if (_estado_caducado(estado)
+                or not _vista_medida_vigente(query, estado)
                 or estado.get('id_linea') != id_linea
                 or estado.get('id_transaccion') != id_transaccion
                 or estado.get('stage') not in ('await_quantity', 'await_unit')):
@@ -411,6 +473,11 @@ async def _manejar_callback_medida(
                 show_alert=True,
             )
             return
+        if not _vista_medida_vigente(query, estado_pagina):
+            await query.answer(
+                'Esta página ya no está activa.', show_alert=True,
+            )
+            return
         await query.answer()
         await _mostrar_pagina_medidas(
             query, id_transaccion, pagina, user_data,
@@ -421,6 +488,7 @@ async def _manejar_callback_medida(
         id_linea = int(partes[3])
         estado = user_data.get('medida_actual', {})
         if (_estado_caducado(estado)
+                or not _vista_medida_vigente(query, estado)
                 or estado.get('id_linea') != id_linea
                 or estado.get('id_transaccion') != id_transaccion
                 or estado.get('stage') != 'await_unit'):
@@ -432,7 +500,7 @@ async def _manejar_callback_medida(
             )
             return
         unidad = partes[4] if len(partes) == 5 else ''
-        if unidad not in ('kg', 'l', 'ud'):
+        if unidad not in _unidades_compatibles(estado.get('unidad_base')):
             await query.answer('Unidad no válida.', show_alert=True)
             return
         await query.answer()
@@ -465,6 +533,11 @@ async def _manejar_callback_medida(
         user_data.pop(f'medidas:{id_transaccion}', None)
         await query.answer('Esta lista caducó.', show_alert=True)
         return
+    if not _vista_medida_vigente(query, estado_pagina):
+        await query.answer(
+            'Esta página ya no está activa.', show_alert=True,
+        )
+        return
     lineas = await asyncio.to_thread(
         _lineas_a_preguntar_por_medida,
         id_transaccion,
@@ -474,7 +547,17 @@ async def _manejar_callback_medida(
         (fila for fila in lineas if int(fila['id_linea']) == id_linea),
         None,
     )
-    if linea is None:
+    pagina_actual = max(
+        0,
+        min(
+            int(estado_pagina.get('pagina', 0)),
+            max(0, (len(lineas) - 1) // 5),
+        ),
+    )
+    lineas_visibles = lineas[pagina_actual * 5:(pagina_actual + 1) * 5]
+    if linea is None or all(
+        int(fila['id_linea']) != id_linea for fila in lineas_visibles
+    ):
         await query.answer('La línea ya no está pendiente.', show_alert=True)
         return
     if accion == 'new':
@@ -482,6 +565,28 @@ async def _manejar_callback_medida(
         if fila is None:
             await query.answer('La línea ya no está pendiente.', show_alert=True)
             return
+        if (
+            not fila.get('id_producto')
+            or fila.get('unidad_base_producto') not in ('kg', 'l', 'ud')
+        ):
+            await query.answer(
+                'Primero vincula esta línea con un producto.',
+                show_alert=True,
+            )
+            await _mostrar_pagina_medidas(
+                query,
+                id_transaccion,
+                int(estado_pagina.get('pagina', 0)),
+                user_data,
+                nota=(
+                    'No hay un producto vinculado; clasifica la línea '
+                    'antes de medirla.'
+                ),
+            )
+            return
+        unidades = _unidades_compatibles(
+            str(fila['unidad_base_producto']),
+        )
         estado = {
             'id_transaccion': id_transaccion,
             'id_linea': id_linea,
@@ -490,6 +595,12 @@ async def _manejar_callback_medida(
                 or fila.get('nombre_original_ticket')
                 or 'producto'
             ),
+            'nombre_original_ticket': fila.get('nombre_original_ticket'),
+            'importe_linea': fila.get('importe_linea'),
+            'id_producto': fila.get('id_producto'),
+            'unidad_base': fila['unidad_base_producto'],
+            'unidad_base_producto': fila['unidad_base_producto'],
+            'unidades_compatibles': unidades,
             'pagina': int(estado_pagina.get('pagina', 0)),
             'stage': 'await_quantity',
             'expira_en': time.time() + CADUCIDAD_ESTADO_SEGUNDOS,
@@ -500,16 +611,15 @@ async def _manejar_callback_medida(
         await query.answer()
         teclado_cancelar = InlineKeyboardMarkup([[
             InlineKeyboardButton(
-                'Cancelar',
+                '‹ Cancelar',
                 callback_data=f'med:cancel:{id_transaccion}:{id_linea}',
             ),
         ]])
         await _editar_mensaje_seguro(
             query,
-            f"¿Qué cantidad compraste de {estado['nombre_producto']}? "
-            'La usaré para calcular su precio por unidad (por ejemplo, '
-            'por kilo). Si compraste medio kilo, escribe 0,5 y después '
-            'elige kg.',
+            f'{_texto_contexto_medida(fila)}\n\n'
+            'Escribe la cantidad comprada (por ejemplo, 0,5) y después '
+            f'elige {", ".join(unidades)}.',
             teclado_cancelar,
         )
         return
@@ -517,6 +627,12 @@ async def _manejar_callback_medida(
         ultima = linea.get('ultima_medida')
         if ultima is None:
             await query.answer('No hay una medida anterior.', show_alert=True)
+            return
+        if ultima.get('unidad_base') != linea.get('unidad_base_producto'):
+            await query.answer(
+                'La medida anterior usa otra unidad base.',
+                show_alert=True,
+            )
             return
         aplicada = await asyncio.to_thread(
             aplicar_medida_linea,
@@ -570,11 +686,26 @@ async def _manejar_callback_sin_medida(
         return
     accion, id_linea = partes[1], int(partes[2])
     pagina_estado = user_data.get('sin_medida_lista', {})
+    if not pagina_estado:
+        await query.answer(
+            'Esta lista ya no está activa. Abre de nuevo Sin medida.',
+            show_alert=True,
+        )
+        return
     if pagina_estado and _estado_caducado(pagina_estado):
         user_data.pop('sin_medida_lista', None)
-        pagina = 0
+        await query.answer(
+            'Esta lista caducó. Vuelve a abrir Sin medida.',
+            show_alert=True,
+        )
+        return
     else:
         pagina = int(pagina_estado.get('pagina', 0))
+    if pagina_estado and not _vista_medida_vigente(query, pagina_estado):
+        await query.answer(
+            'Esta página ya no está activa.', show_alert=True,
+        )
+        return
     if accion == 'line':
         await query.answer()
         await _mostrar_tarjeta_sin_medida(query, id_linea, pagina)
@@ -584,6 +715,24 @@ async def _manejar_callback_sin_medida(
         if fila is None:
             await query.answer('La línea ya no está pendiente.', show_alert=True)
             return
+        if (
+            not fila.get('id_producto')
+            or fila.get('unidad_base_producto') not in ('kg', 'l', 'ud')
+        ):
+            await query.answer(
+                'Primero vincula esta línea con un producto.',
+                show_alert=True,
+            )
+            await _mostrar_tarjeta_sin_medida(
+                query,
+                id_linea,
+                pagina,
+                'No hay un producto vinculado; clasifica la línea antes de medirla.',
+            )
+            return
+        unidades = _unidades_compatibles(
+            str(fila['unidad_base_producto']),
+        )
         user_data['medida_actual'] = {
             'id_linea': id_linea,
             'nombre_producto': (
@@ -591,6 +740,12 @@ async def _manejar_callback_sin_medida(
                 or fila.get('nombre_original_ticket')
                 or 'producto'
             ),
+            'nombre_original_ticket': fila.get('nombre_original_ticket'),
+            'importe_linea': fila.get('importe_linea'),
+            'id_producto': fila.get('id_producto'),
+            'unidad_base': fila['unidad_base_producto'],
+            'unidad_base_producto': fila['unidad_base_producto'],
+            'unidades_compatibles': unidades,
             'pagina': pagina,
             'stage': 'await_quantity',
             'origen': 'sin_medida',
@@ -601,14 +756,12 @@ async def _manejar_callback_sin_medida(
         await query.answer()
         await _editar_mensaje_seguro(
             query,
-            '¿Qué cantidad compraste de '
-            f"{user_data['medida_actual']['nombre_producto']}? "
-            'La usaré para calcular su precio por unidad (por ejemplo, '
-            'por kilo). Si compraste medio kilo, escribe 0,5 y después '
-            'elige kg.',
+            f'{_texto_contexto_medida(fila)}\n\n'
+            'Escribe la cantidad comprada (por ejemplo, 0,5) y después '
+            f'elige {", ".join(unidades)}.',
             InlineKeyboardMarkup([[
                 InlineKeyboardButton(
-                    'Cancelar', callback_data=f'sm:cancel:{id_linea}',
+                    '‹ Cancelar', callback_data=f'sm:cancel:{id_linea}',
                 ),
             ]]),
         )
@@ -616,6 +769,7 @@ async def _manejar_callback_sin_medida(
     if accion == 'cancel':
         estado = user_data.get('medida_actual', {})
         if (_estado_caducado(estado)
+                or not _vista_medida_vigente(query, estado)
                 or estado.get('origen') != 'sin_medida'
                 or estado.get('stage') not in ('await_quantity', 'await_unit')
                 or int(estado.get('id_linea', -1)) != id_linea):
@@ -637,6 +791,7 @@ async def _manejar_callback_sin_medida(
     if accion == 'unit':
         estado = user_data.get('medida_actual', {})
         if (_estado_caducado(estado)
+                or not _vista_medida_vigente(query, estado)
                 or estado.get('origen') != 'sin_medida'
                 or estado.get('stage') != 'await_unit'
                 or int(estado.get('id_linea', -1)) != id_linea):
@@ -644,7 +799,7 @@ async def _manejar_callback_sin_medida(
             await query.answer('La entrada de medida caducó.', show_alert=True)
             return
         unidad = partes[3] if len(partes) == 4 else ''
-        if unidad not in ('kg', 'l', 'ud'):
+        if unidad not in _unidades_compatibles(estado.get('unidad_base')):
             await query.answer('Unidad no válida.', show_alert=True)
             return
         aplicada = await asyncio.to_thread(
@@ -670,12 +825,34 @@ async def _manejar_callback_sin_medida(
         return
     if accion == 'prev':
         id_alias = fila.get('id_alias')
+        if (
+            not fila.get('id_producto')
+            or fila.get('unidad_base_producto') not in ('kg', 'l', 'ud')
+        ):
+            await query.answer(
+                'Primero vincula esta línea con un producto.',
+                show_alert=True,
+            )
+            await _mostrar_tarjeta_sin_medida(
+                query,
+                id_linea,
+                pagina,
+                'No hay un producto vinculado; clasifica la línea antes de medirla.',
+            )
+            return
         ultima = (
             await asyncio.to_thread(ultima_medida_alias, int(id_alias))
             if id_alias is not None else None
         )
         if ultima is None:
             await query.answer('No hay una medida anterior.', show_alert=True)
+            await _mostrar_tarjeta_sin_medida(query, id_linea, pagina)
+            return
+        if ultima.get('unidad_base') != fila.get('unidad_base_producto'):
+            await query.answer(
+                'La medida anterior usa otra unidad base.',
+                show_alert=True,
+            )
             await _mostrar_tarjeta_sin_medida(query, id_linea, pagina)
             return
         aplicada = await asyncio.to_thread(
@@ -695,14 +872,15 @@ async def _manejar_callback_sin_medida(
         await query.answer()
         await _editar_mensaje_seguro(
             query,
-            '¿Dejar de pedir esta medida? La línea no se calculará.',
+            '¿Dejar de pedir esta medida? El ticket se conserva; solo se '
+            'descarta la medida de esta línea.',
             InlineKeyboardMarkup([
                 [InlineKeyboardButton(
                     'Sí, dejar de pedirla',
                     callback_data=f'sm:skipyes:{id_linea}',
                 )],
                 [InlineKeyboardButton(
-                    'Cancelar', callback_data=f'sm:line:{id_linea}',
+                    '‹ Cancelar', callback_data=f'sm:line:{id_linea}',
                 )],
             ]),
         )

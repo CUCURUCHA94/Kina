@@ -3,6 +3,7 @@
 ## -- ## -- ## -- ## --| IMPORT|-- ## -- ## -- ## -- ##
 #--| Librerias Python
 from datetime import datetime
+from decimal import Decimal
 from typing import Optional, List, Dict, Any
 import logging
 from contextlib import contextmanager
@@ -229,11 +230,13 @@ def listar_lineas_sin_medida(id_transaccion: int) -> List[Dict[str, Any]]:
     sql = """
         SELECT id_linea, id_producto, id_alias, nombre_original_ticket,
                 cantidad, unidad_medida, precio_unitario_medida, importe_linea,
-                cantidad_medida, unidad_base, precio_por_base
-        FROM kina.lineas_ticket
+                cantidad_medida, unidad_base, precio_por_base,
+                p.unidad_base AS unidad_base_producto
+        FROM kina.lineas_ticket l
+        LEFT JOIN kina.productos p ON p.id_producto = l.id_producto
         WHERE id_transaccion = %s AND precio_por_base IS NULL
             AND medida_descartada = FALSE
-        ORDER BY id_linea;
+        ORDER BY l.id_linea;
     """
     try:
         with _obtener_cursor() as cur:
@@ -252,8 +255,9 @@ def listar_lineas_sin_medida_todas(
     """Lista medidas pendientes de cualquier ticket, más recientes primero."""
     sql = """
         SELECT lt.id_linea, lt.nombre_original_ticket, lt.importe_linea,
-                lt.id_alias, lt.id_producto,
+                lt.cantidad, lt.unidad_medida, lt.id_alias, lt.id_producto,
                 p.nombre_estandar AS nombre_producto,
+                p.unidad_base AS unidad_base_producto,
                 e.nombre AS establecimiento,
                 t.fecha_hora AS fecha_ticket
         FROM kina.lineas_ticket AS lt
@@ -282,8 +286,9 @@ def obtener_linea_sin_medida(id_linea: int) -> Optional[Dict[str, Any]]:
     """Obtiene una línea todavía pendiente de medida con datos de su ticket."""
     sql = """
         SELECT lt.id_linea, lt.nombre_original_ticket, lt.importe_linea,
-                lt.id_alias, lt.id_producto,
+                lt.cantidad, lt.unidad_medida, lt.id_alias, lt.id_producto,
                 p.nombre_estandar AS nombre_producto,
+                p.unidad_base AS unidad_base_producto,
                 e.nombre AS establecimiento,
                 t.fecha_hora AS fecha_ticket
         FROM kina.lineas_ticket AS lt
@@ -431,21 +436,27 @@ def obtener_transacciones(fecha_desde: str, fecha_hasta: str,
 
 
 #----| Listar transacciones para revisar
-def listar_transacciones_revisar(limite: int = 50) -> List[Dict[str, Any]]:
+def listar_transacciones_revisar(
+        limite: int = 50, offset: int = 0) -> List[Dict[str, Any]]:
     """Devuelve transacciones marcadas para revisión manual."""
     sql = """
         SELECT t.id_transaccion, t.fecha_hora, t.importe_total,
-                e.nombre AS nombre_establecimiento
+                e.nombre AS nombre_establecimiento,
+                COALESCE((
+                    SELECT SUM(l.importe_linea)
+                    FROM kina.lineas_ticket l
+                    WHERE l.id_transaccion = t.id_transaccion
+                ), 0) AS suma_lineas
         FROM kina.transacciones t
         LEFT JOIN kina.establecimientos e
             ON t.id_establecimiento = e.id_establecimiento
         WHERE t.estado = 'revisar'
         ORDER BY t.fecha_hora DESC
-        LIMIT %s;
+        LIMIT %s OFFSET %s;
     """
     try:
         with _obtener_cursor() as cur:
-            cur.execute(sql, (limite,))
+            cur.execute(sql, (limite, max(0, offset)))
             if cur.description is None:
                 return []
             cols = [desc[0] for desc in cur.description]
@@ -453,6 +464,248 @@ def listar_transacciones_revisar(limite: int = 50) -> List[Dict[str, Any]]:
             return resultados
     except Exception as e:
         logger.error('[LISTAR_TRANSACCIONES_REVISAR] --> error: %s', e)
+        raise
+
+
+#----| Obtener detalle de un ticket por revisar
+def obtener_detalle_ticket_revision(
+        id_transaccion: int) -> Optional[Dict[str, Any]]:
+    """Obtiene el ticket y sus líneas mientras siga en revisión."""
+    sql_ticket = """
+        SELECT t.id_transaccion, t.fecha_hora, t.importe_total,
+                t.hash_ticket, e.nombre AS nombre_establecimiento
+        FROM kina.transacciones t
+        LEFT JOIN kina.establecimientos e
+            ON e.id_establecimiento = t.id_establecimiento
+        WHERE t.id_transaccion = %s AND t.estado = 'revisar';
+    """
+    sql_lineas = """
+        SELECT l.id_linea, l.nombre_original_ticket, l.cantidad,
+                l.unidad_medida, l.importe_linea, l.cantidad_medida,
+                l.unidad_base, l.precio_por_base
+        FROM kina.lineas_ticket l
+        WHERE l.id_transaccion = %s
+        ORDER BY l.id_linea;
+    """
+    try:
+        with gestionar_conexion() as conexion:
+            with conexion.cursor() as cursor:
+                cursor.execute(sql_ticket, (id_transaccion,))
+                fila = cursor.fetchone()
+                if fila is None or cursor.description is None:
+                    return None
+                columnas = [desc[0] for desc in cursor.description]
+                ticket = dict(zip(columnas, fila))
+                cursor.execute(sql_lineas, (id_transaccion,))
+                if cursor.description is None:
+                    raise RuntimeError(
+                        'No se pudieron leer las líneas del ticket',
+                    )
+                columnas_linea = [
+                    desc[0] for desc in cursor.description
+                ]
+                ticket['lineas'] = [
+                    dict(zip(columnas_linea, linea))
+                    for linea in cursor.fetchall()
+                ]
+                return ticket
+    except Exception as e:
+        logger.error('[OBTENER_DETALLE_TICKET_REVISION] --> error: %s', e)
+        raise
+
+
+#----| Guardar correcciones de un ticket por revisar
+def guardar_revision_ticket(
+        id_transaccion: int,
+        importe_total: Decimal,
+        cambios_lineas: List[Dict[str, Any]],
+        tolerancia: Decimal) -> Optional[Dict[str, Any]]:
+    """Guarda el total y los cambios de líneas en una única transacción."""
+    try:
+        with gestionar_conexion() as conexion:
+            with conexion.cursor() as cursor:
+                cursor.execute(
+                    """
+                    SELECT id_transaccion
+                    FROM kina.transacciones
+                    WHERE id_transaccion = %s AND estado = 'revisar'
+                    FOR UPDATE;
+                    """,
+                    (id_transaccion,),
+                )
+                if cursor.fetchone() is None:
+                    return None
+                cursor.execute(
+                    """
+                    SELECT id_linea, id_producto, id_alias,
+                            medida_descartada, cantidad, unidad_medida,
+                            cantidad_medida, unidad_base
+                    FROM kina.lineas_ticket
+                    WHERE id_transaccion = %s
+                    FOR UPDATE;
+                    """,
+                    (id_transaccion,),
+                )
+                lineas_actuales = {
+                    int(fila[0]): {
+                        'id_producto': fila[1],
+                        'id_alias': fila[2],
+                        'medida_descartada': fila[3],
+                        'cantidad': fila[4],
+                        'unidad_medida': fila[5],
+                        'cantidad_medida': fila[6],
+                        'unidad_base': fila[7],
+                    }
+                    for fila in cursor.fetchall()
+                }
+                ids_lineas = set(lineas_actuales)
+                ids_cambiados = [
+                    int(linea['id_linea']) for linea in cambios_lineas
+                ]
+                if (
+                    len(ids_cambiados) != len(set(ids_cambiados))
+                    or not set(ids_cambiados).issubset(ids_lineas)
+                ):
+                    raise ValueError(
+                        'Las correcciones incluyen líneas de otro ticket',
+                    )
+                for linea in cambios_lineas:
+                    importe = Decimal(str(linea['importe_linea']))
+                    cantidad = Decimal(str(linea['cantidad']))
+                    unidad_medida = linea['unidad_medida']
+                    linea_actual = lineas_actuales[int(linea['id_linea'])]
+                    cursor.execute(
+                        """
+                        SELECT p.unidad_base, a.formato_modo,
+                                a.formato_cantidad, a.formato_unidad
+                        FROM (SELECT %s::INT AS id_producto,
+                                    %s::INT AS id_alias) ids
+                        LEFT JOIN kina.productos p
+                            ON p.id_producto = ids.id_producto
+                        LEFT JOIN kina.alias_productos a
+                            ON a.id_alias = ids.id_alias;
+                        """,
+                        (
+                            linea_actual['id_producto'],
+                            linea_actual['id_alias'],
+                        ),
+                    )
+                    formato = cursor.fetchone()
+                    if formato is None:
+                        raise RuntimeError(
+                            'No se pudieron leer las unidades de la línea',
+                        )
+                    cantidad_medida = None
+                    unidad_base = None
+                    precio_por_base = None
+                    cantidad_cambiada = (
+                        cantidad
+                        != Decimal(str(linea_actual['cantidad']))
+                    )
+                    unidad_cambiada = (
+                        unidad_medida != linea_actual['unidad_medida']
+                    )
+                    medida_manual_vigente = (
+                        not linea_actual['medida_descartada']
+                        and not cantidad_cambiada
+                        and not unidad_cambiada
+                        and linea_actual['cantidad_medida'] is not None
+                        and Decimal(str(
+                            linea_actual['cantidad_medida'],
+                        )) > 0
+                        and linea_actual['unidad_base'] == formato[0]
+                    )
+                    if medida_manual_vigente:
+                        cantidad_medida = linea_actual['cantidad_medida']
+                        unidad_base = linea_actual['unidad_base']
+                        precio_por_base = (
+                            float(importe) / float(cantidad_medida)
+                        )
+                    elif not linea_actual['medida_descartada']:
+                        medida = calcular_medida(
+                            float(cantidad),
+                            unidad_medida,
+                            formato[1],
+                            formato[2],
+                            formato[3],
+                        )
+                        if medida is not None and medida[1] == formato[0]:
+                            cantidad_medida, unidad_base = medida
+                            precio_por_base = (
+                                float(importe) / cantidad_medida
+                            )
+                    precio_unitario = (
+                        float(importe / cantidad)
+                        if unidad_medida is not None else None
+                    )
+                    cursor.execute(
+                        """
+                        UPDATE kina.lineas_ticket
+                        SET nombre_original_ticket = %s,
+                            cantidad = %s,
+                            unidad_medida = %s,
+                            importe_linea = %s,
+                            precio_unitario_medida = %s,
+                            cantidad_medida = %s,
+                            unidad_base = %s,
+                            precio_por_base = %s
+                        WHERE id_linea = %s AND id_transaccion = %s;
+                        """,
+                        (
+                            linea['nombre_original_ticket'],
+                            cantidad,
+                            unidad_medida,
+                            importe,
+                            precio_unitario,
+                            cantidad_medida,
+                            unidad_base,
+                            precio_por_base,
+                            int(linea['id_linea']),
+                            id_transaccion,
+                        ),
+                    )
+                    if cursor.rowcount != 1:
+                        raise LookupError(
+                            'No se pudo actualizar una línea del ticket',
+                        )
+                cursor.execute(
+                    """
+                    SELECT COALESCE(SUM(importe_linea), 0)
+                    FROM kina.lineas_ticket
+                    WHERE id_transaccion = %s;
+                    """,
+                    (id_transaccion,),
+                )
+                fila_suma = cursor.fetchone()
+                if fila_suma is None:
+                    raise RuntimeError(
+                        'No se pudo calcular la suma de las líneas',
+                    )
+                suma_lineas = Decimal(str(fila_suma[0]))
+                diferencia = abs(importe_total - suma_lineas)
+                estado = (
+                    'revisar' if diferencia > tolerancia else 'ok'
+                )
+                cursor.execute(
+                    """
+                    UPDATE kina.transacciones
+                    SET importe_total = %s, estado = %s
+                    WHERE id_transaccion = %s AND estado = 'revisar';
+                    """,
+                    (importe_total, estado, id_transaccion),
+                )
+                if cursor.rowcount != 1:
+                    raise LookupError(
+                        'El ticket ya no está pendiente de revisión',
+                    )
+                return {
+                    'importe_total': importe_total,
+                    'suma_lineas': suma_lineas,
+                    'diferencia': diferencia,
+                    'estado': estado,
+                }
+    except Exception as e:
+        logger.error('[GUARDAR_REVISION_TICKET] --> error: %s', e)
         raise
 
 

@@ -38,9 +38,10 @@ from src.bot.handlers.pendientes_listas import (
 )
 from src.bot.handlers.tickets import (
     _clasificar_y_resumir,
-    _texto_tickets_revisar,
+    mostrar_tickets_revisar,
     reintentar_pendientes_job,
 )
+from src.bot.handlers.common import _obtener_user_data
 
 
 
@@ -173,8 +174,9 @@ async def manejar_callback_menu(
             await _editar(query, texto, _teclado_volver_menu([]))
             return
         if dato == 'm:review':
-            texto = await _texto_tickets_revisar()
-            await _editar(query, texto, _teclado_volver_menu([]))
+            await mostrar_tickets_revisar(
+                query, user_data=_obtener_user_data(context),
+            )
             return
         if dato == 'm:help':
             from src.bot.menu import TEXTO_AYUDA

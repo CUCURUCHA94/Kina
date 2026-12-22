@@ -121,10 +121,15 @@ def lista_tickets_revisar(filas: List[Dict[str, Any]]) -> str:
         return 'No hay tickets por revisar.'
     lineas: List[str] = []
     for indice, fila in enumerate(filas, start=1):
+        importe_total = float(fila.get('importe_total') or 0)
+        suma_lineas = float(fila.get('suma_lineas') or 0)
+        diferencia = abs(importe_total - suma_lineas)
         lineas.append(
             f"{indice}. #{fila.get('id_transaccion')} - "
             f"{fila.get('fecha_hora')} - {fila.get('nombre_establecimiento')} - "
-            f"{_formatear_importe(fila.get('importe_total'))} €"
+            f"total {_formatear_importe(importe_total)} € - "
+            f"líneas {_formatear_importe(suma_lineas)} € - "
+            f"diferencia {_formatear_importe(diferencia)} €"
         )
     return '\n'.join(lineas)
 
@@ -267,7 +272,7 @@ def lista_lineas_sin_medida(
     lineas = [
         f"{indice + 1 + pagina * 5}. {fila.get('nombre_original_ticket')} — "
         f"{fila.get('nombre_producto') or 'Sin producto'} "
-        f"({_formatear_importe(fila.get('importe_linea'))} €)"
+        f"(pagado {_formatear_importe(fila.get('importe_linea'))} €)"
         for indice, fila in enumerate(filas)
     ]
     return 'Líneas sin medida\n' + f'Página {pagina + 1}\n' + '\n'.join(lineas)
@@ -281,7 +286,7 @@ def texto_tarjeta_sin_medida(fila: Dict[str, Any]) -> str:
     return (
         f"Línea del ticket: {fila.get('nombre_original_ticket')}\n"
         f"Producto: {fila.get('nombre_producto') or 'Sin producto'}\n"
-        f"Importe: {_formatear_importe(fila.get('importe_linea'))} €\n"
+        f"Importe pagado: {_formatear_importe(fila.get('importe_linea'))} €\n"
         f"Establecimiento: {fila.get('establecimiento') or 'Sin establecimiento'}\n"
         f"Fecha: {fecha or 'Sin fecha'}"
     )

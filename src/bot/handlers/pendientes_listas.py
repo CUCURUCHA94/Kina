@@ -172,6 +172,8 @@ async def _mostrar_lista_sin_medida(
     #Así el callback de volver puede recuperar la página y el flujo caduca solo.
     _obtener_user_data(context)['sin_medida_lista'] = {
         'pagina': pagina_actual,
+        'chat_id': query.message.chat_id,
+        'message_id': query.message.message_id,
         'expira_en': time.time() + CADUCIDAD_ESTADO_SEGUNDOS,
     }
 
@@ -186,29 +188,38 @@ async def _mostrar_tarjeta_sin_medida(
     texto = texto_tarjeta_sin_medida(fila)
     if nota:
         texto = f'{nota}\n\n{texto}'
-    botones = [[InlineKeyboardButton(
-        '✏️ Escribir medida', callback_data=f"sm:new:{id_linea}",
-    )]]
+    id_producto = fila.get('id_producto')
+    unidad_base = fila.get('unidad_base_producto')
+    if id_producto and unidad_base in ('kg', 'l', 'ud'):
+        botones = [[InlineKeyboardButton(
+            '✏️ Escribir medida', callback_data=f"sm:new:{id_linea}",
+        )]]
+    else:
+        texto = (
+            f'{texto}\n\nNo hay un producto vinculado; clasifica la línea '
+            'antes de registrar una medida.'
+        )
+        botones = []
     id_alias = fila.get('id_alias')
     ultima = (
         await asyncio.to_thread(ultima_medida_alias, int(id_alias))
-        if id_alias is not None else None
+        if id_alias is not None and id_producto else None
     )
-    if ultima:
+    if ultima and ultima.get('unidad_base') == unidad_base:
         cantidad = _formatear_cantidad(ultima['cantidad_medida'])
         unidad = str(ultima['unidad_base'])
         botones.append([InlineKeyboardButton(
-            f'Usar anterior ({cantidad} {unidad})',
+            f'↩️ Usar anterior ({cantidad} {unidad})',
             callback_data=f'sm:prev:{id_linea}',
         )])
     botones.extend([
         [InlineKeyboardButton(
-            '🗑 Descartar (no volver a pedir)', callback_data=f'sm:skip:{id_linea}',
+            '🗑 No volver a pedir', callback_data=f'sm:skip:{id_linea}',
         )],
         [
             InlineKeyboardButton('🏠 Menú', callback_data='m:home'),
             InlineKeyboardButton(
-                '⬅️ Volver', callback_data=f'sm:list:{pagina}',
+                '‹ Volver', callback_data=f'sm:list:{pagina}',
             ),
         ],
     ])

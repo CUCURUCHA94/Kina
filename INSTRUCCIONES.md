@@ -75,7 +75,7 @@ Pulsa **Clasificar** en el menú o envía `/clasificar`. Kina intenta relacionar
 
 ### Tickets por revisar
 
-Pulsa **Revisar tickets** o envía `/revisar` para ver la lista de tickets marcados para revisión.
+Pulsa **Revisar tickets** o envía `/revisar` para ver los tickets marcados para revisión. Cada ticket muestra el total guardado, la suma de sus líneas y la diferencia. Ábrelo para consultar el comercio, la fecha y el detalle; puedes corregir el total o el texto, la cantidad, la unidad y el importe pagado de una línea. Los cambios se muestran antes de guardarse: **Guardar** actualiza el mismo ticket y **Cancelar** descarta la vista previa. Si la diferencia supera 0,05 €, el ticket continúa en revisión.
 
 ### Alias, productos y líneas sin medida
 
@@ -87,7 +87,9 @@ Pulsa **Verificación** en el menú o envía `/pendientes`. Selecciona una de es
 
 En las listas de alias y productos, pulsa el número de un elemento para abrir su ficha. Allí puedes marcarlo como **Correcto**, volver a la lista y, según el elemento, cambiar el producto asociado, renombrar el producto, editar su categoría o unidad y configurar el formato del alias. Para productos también se puede fusionar un producto con otro. Las pantallas de categorías permiten asignar, crear, renombrar o fusionar categorías. **Todos correctos** marca los elementos de la página como verificados.
 
-Para asignar una medida a una línea, elige **Escribir medida**, indica una cantidad mayor que cero y selecciona `kg`, `l` o `ud`. Si hay una medida anterior disponible, también puedes reutilizarla. En la lista **Sin medida** puedes descartar una línea si no quieres asignarle peso o cantidad.
+Para asignar una medida a una línea, primero revisa el producto o texto del ticket, el importe pagado, qué cantidad se mide y para qué se usará. Indica una cantidad mayor que cero y elige una unidad compatible con el producto (`kg`/`g`, `l`/`ml` o `ud`). El importe pagado es distinto del precio calculado por unidad base (`€/kg`, `€/l` o `€/ud`). Si la línea aún no tiene producto vinculado, clasifícala antes de medirla. Si hay una medida anterior compatible, también puedes reutilizarla.
+
+**Dejar para luego** conserva la línea en **Sin medida**. **No volver a pedir** solicita confirmación y solo descarta la medida de esa línea; no borra el ticket.
 
 Al procesar un ticket, Kina puede preguntar directamente por las líneas que necesitan medida. También puedes retomarlas más tarde desde `/pendientes` → **Sin medida**.
 

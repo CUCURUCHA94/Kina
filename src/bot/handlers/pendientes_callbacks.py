@@ -128,6 +128,19 @@ async def manejar_callback_pendientes(
                 show_alert=True,
             )
             return
+        if (
+            estado_actual.get('chat_id') is not None
+            and estado_actual.get('message_id') is not None
+            and (
+                estado_actual['chat_id'] != query.message.chat_id
+                or estado_actual['message_id'] != query.message.message_id
+            )
+        ):
+            await query.answer(
+                'Esta ficha ya no está activa. Abre de nuevo el pendiente.',
+                show_alert=True,
+            )
+            return
     await query.answer()
 
     try:
@@ -336,36 +349,23 @@ async def manejar_callback_pendientes(
             if estado.get('tipo') != 'alias':
                 await _editar_mensaje_seguro(query, 'Esta opción no está disponible.')
                 return
-            detalle = await asyncio.to_thread(
-                obtener_detalle_pendiente,
-                estado['tipo'],
-                estado['id_item'],
-            )
-            if detalle is None:
-                raise LookupError('No se encontró el alias seleccionado')
-            similares = await asyncio.to_thread(
-                listar_productos_similares, detalle['alias'], 5,
-            )
+            estado['stage'] = 'product_edit'
+            _renovar_estado(estado)
             botones = [
                 [InlineKeyboardButton(
-                    str(producto['nombre_estandar']),
-                    callback_data=                    'prod:' + str(producto['id_producto']),
-                )]
-                for producto in similares
-            ]
-            botones.extend([
+                    '🔎 Buscar producto existente',
+                    callback_data='prod:search',
+                )],
                 [InlineKeyboardButton(
                     'Crear producto nuevo', callback_data='prod:other',
                 )],
                 [InlineKeyboardButton(
                     '‹ Volver', callback_data='d:back',
                 )],
-            ])
-            estado['stage'] = 'product_edit'
-            _renovar_estado(estado)
+            ]
             await _editar_mensaje_seguro(
                 query,
-                'Selecciona el producto correcto:',
+                '¿Quieres buscar un producto existente o crear uno nuevo?',
                 InlineKeyboardMarkup(botones),
             )
             return
@@ -514,6 +514,58 @@ async def manejar_callback_pendientes(
                 )
                 return
         if dato.startswith('prod:'):
+            if dato == 'prod:search':
+                if estado.get('stage') not in (
+                    'product_edit', 'product_search_results',
+                ):
+                    await _editar_mensaje_seguro(
+                        query, 'Esta búsqueda ya no está activa.',
+                    )
+                    return
+                estado.pop('productos_busqueda', None)
+                estado['stage'] = 'await_product_search'
+                _renovar_estado(estado)
+                await _editar_mensaje_seguro(
+                    query,
+                    'Escribe una palabra del nombre del producto existente:',
+                    InlineKeyboardMarkup([[
+                        InlineKeyboardButton(
+                            '‹ Volver', callback_data='d:back',
+                        ),
+                    ]]),
+                )
+                return
+            if dato.startswith('prod:select:'):
+                partes_prod = dato.split(':')
+                id_producto = int(partes_prod[2]) if len(partes_prod) == 3 else -1
+                resultados = estado.get('productos_busqueda', [])
+                if (
+                    estado.get('stage') != 'product_search_results'
+                    or id_producto not in {
+                        int(fila['id_producto']) for fila in resultados
+                    }
+                ):
+                    await _editar_mensaje_seguro(
+                        query, 'Esta selección ya no está activa.',
+                    )
+                    return
+                producto = await asyncio.to_thread(
+                    obtener_detalle_pendiente, 'producto', id_producto,
+                )
+                if producto is None:
+                    await _editar_mensaje_seguro(
+                        query, 'El producto ya no está disponible.',
+                    )
+                    return
+                await asyncio.to_thread(
+                    _reasignar_alias_y_recalcular,
+                    int(estado['id_item']), id_producto,
+                )
+                await _mostrar_detalle_pendiente(
+                    query, context, 'alias', int(estado['id_item']),
+                    int(estado['pagina']),
+                )
+                return
             if estado.get('stage') == 'product_existing_confirm':
                 partes_prod = dato.split(':')
                 if (
@@ -536,29 +588,19 @@ async def manejar_callback_pendientes(
                     int(estado['pagina']),
                 )
                 return
-            if estado.get('stage') != 'product_edit':
-                await _editar_mensaje_seguro(query, 'Esta selección ya no está activa.')
-                return
-            seleccion: str = dato.split(':')[1]
-            if seleccion == 'other':
-                estado['stage'] = 'await_product_name'
-                _renovar_estado(estado)
+            if dato != 'prod:other' or estado.get('stage') != 'product_edit':
                 await _editar_mensaje_seguro(
-                    query,
-                    'Escribe el nombre del producto nuevo:',
-                    InlineKeyboardMarkup([[InlineKeyboardButton(
-                        '‹ Volver', callback_data='d:back',
-                    )]]),
+                    query, 'Esta selección ya no está activa.',
                 )
                 return
-            await asyncio.to_thread(
-                _reasignar_alias_y_recalcular,
-                int(estado['id_item']),
-                int(seleccion),
-            )
-            await _mostrar_detalle_pendiente(
-                query, context, 'alias', int(estado['id_item']),
-                int(estado['pagina']),
+            estado['stage'] = 'await_product_name'
+            _renovar_estado(estado)
+            await _editar_mensaje_seguro(
+                query,
+                'Escribe el nombre del producto nuevo:',
+                InlineKeyboardMarkup([[InlineKeyboardButton(
+                    '‹ Volver', callback_data='d:back',
+                )]]),
             )
             return
         await _editar_mensaje_seguro(

@@ -16,6 +16,7 @@ from src.servicios.normalizacion import normalizar_texto
 from src.servicios.pendientes import buscar_producto_revision
 from src.servicios.revision import (
     listar_categorias,
+    listar_productos_similares,
     renombrar_categoria,
     renombrar_producto,
     crear_categoria,
@@ -25,6 +26,7 @@ from src.servicios.revision import (
 from src.servicios.compra_manual import actualizar_campo, resolver_borrador
 from src.bot.handlers.tickets import (
     _conteos_producto,
+    manejar_texto_revision_ticket,
 )
 from src.bot.handlers.pendientes_listas import (
     _editar_mensaje_revision,
@@ -41,6 +43,8 @@ from src.bot.handlers.common import (
 )
 from src.bot.handlers.compra import (
     _mostrar_borrador_compra,
+    _texto_contexto_medida,
+    _unidades_compatibles,
 )
 from src.utils.logger import logger_personalizado
 
@@ -65,6 +69,8 @@ async def manejar_texto_producto(
     if update.message is None:
         return
     user_data = _obtener_user_data(context)
+    if await manejar_texto_revision_ticket(update, context):
+        return
 
     #Así se priorizan flujos de compra y medida antes del texto de revisión.
     compra: dict[str, Any] = user_data.get('compra_manual', {})
@@ -121,29 +127,40 @@ async def manejar_texto_producto(
             medida['stage'] = 'await_unit'
             _renovar_estado(medida)
             id_linea = int(medida['id_linea'])
+            unidades = medida.get('unidades_compatibles') or (
+                _unidades_compatibles(medida.get('unidad_base'))
+            )
+            if not unidades:
+                medida.pop('cantidad', None)
+                medida['stage'] = 'await_quantity'
+                await update.message.reply_text(
+                    'No se conoce la unidad base del producto. '
+                    'Vincula la línea con un producto antes de medirla.'
+                )
+                return
             if medida.get('origen') == 'sin_medida':
                 unit_buttons = [InlineKeyboardButton(
                     unidad, callback_data=f'sm:unit:{id_linea}:{unidad}',
-                ) for unidad in ('kg', 'l', 'ud')]
+                ) for unidad in unidades]
                 cancel_button = InlineKeyboardButton(
-                    'Cancelar', callback_data=f'sm:cancel:{id_linea}',
+                    '‹ Cancelar', callback_data=f'sm:cancel:{id_linea}',
                 )
             else:
                 id_transaccion = int(medida['id_transaccion'])
                 unit_buttons = [InlineKeyboardButton(
                     unidad,
                     callback_data=f'med:unit:{id_transaccion}:{id_linea}:{unidad}',
-                ) for unidad in ('kg', 'l', 'ud')]
+                ) for unidad in unidades]
                 cancel_button = InlineKeyboardButton(
-                    'Cancelar',
+                    '‹ Cancelar',
                     callback_data=f'med:cancel:{id_transaccion}:{id_linea}',
                 )
             await _editar_mensaje_seguro(
                 context.bot,
-                f"Producto: {medida.get('nombre_producto', 'producto')}\n"
+                f'{_texto_contexto_medida(medida)}\n'
                 f'Cantidad: {_formatear_cantidad(cantidad)}\n'
-                'La usaré para calcular su precio por unidad. '
-                'Selecciona la unidad:',
+                'Selecciona la unidad compatible para calcular el precio '
+                'por unidad base (€/kg, €/l o €/ud):',
                 InlineKeyboardMarkup([
                     unit_buttons,
                     [cancel_button],
@@ -161,6 +178,12 @@ async def manejar_texto_producto(
         await update.message.reply_text(
             'Estado caducado. Abre de nuevo /pendientes.'
         )
+        return
+    if (
+        estado.get('chat_id') is not None
+        and getattr(update.message, 'chat_id', None) is not None
+        and estado['chat_id'] != update.message.chat_id
+    ):
         return
     if estado.get('stage') == 'await_format_quantity':
         try:
@@ -347,6 +370,56 @@ async def manejar_texto_producto(
                 teclado_volver,
             )
         return
+    if stage == 'await_product_search':
+        texto_busqueda = (update.message.text or '').strip()
+        if not texto_busqueda:
+            await _editar_mensaje_revision(
+                context, estado,
+                'Escribe una palabra del nombre del producto existente:',
+                teclado_volver,
+            )
+            return
+        try:
+            productos = await asyncio.to_thread(
+                listar_productos_similares, texto_busqueda, 5,
+            )
+            estado['productos_busqueda'] = productos
+            estado['stage'] = 'product_search_results'
+            _renovar_estado(estado)
+            botones = [
+                [InlineKeyboardButton(
+                    f'{producto["nombre_estandar"]} · '
+                    f'{producto["unidad_base"]}',
+                    callback_data=(
+                        f'prod:select:{producto["id_producto"]}'
+                    ),
+                )]
+                for producto in productos
+            ]
+            botones.extend([
+                [InlineKeyboardButton(
+                    '🔎 Buscar otra palabra', callback_data='prod:search',
+                )],
+                [InlineKeyboardButton('‹ Volver', callback_data='d:back')],
+            ])
+            await _editar_mensaje_revision(
+                context,
+                estado,
+                (
+                    'Selecciona el producto existente:'
+                    if productos
+                    else 'No encontré productos. Prueba otra palabra:'
+                ),
+                InlineKeyboardMarkup(botones),
+            )
+        except Exception:
+            logger.exception('[BOT] Error al buscar productos existentes')
+            await _editar_mensaje_revision(
+                context, estado,
+                'No se pudo buscar el producto. Escribe otra palabra:',
+                teclado_volver,
+            )
+        return
     if stage != 'await_product_name':
         return
     nombre_producto: str = normalizar_texto(update.message.text or '')
@@ -372,7 +445,7 @@ async def manejar_texto_producto(
             await _editar_mensaje_revision(
                 context,
                 estado,
-                f"Ya existe «{detalle_existente['nombre_estandar']}». "
+                f'Ya existe «{detalle_existente["nombre_estandar"]}». '
                 '¿Quieres usarlo sin crear un duplicado?',
                 InlineKeyboardMarkup([
                     [InlineKeyboardButton(

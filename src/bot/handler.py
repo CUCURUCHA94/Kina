@@ -40,6 +40,7 @@ from src.bot.handlers.tickets import (
     cmd_cancelar,
     cmd_clasificar,
     cmd_revisar,
+    manejar_callback_revision_ticket,
     manejar_foto,
     reintentar_pendientes_job,
 )

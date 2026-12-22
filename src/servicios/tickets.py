@@ -2,6 +2,7 @@
 ## -- ## -- ## -- ## --| IMPORT|-- ## -- ## -- ## -- ##
 #--| Librerias Python
 from datetime import date, datetime, time
+from decimal import Decimal
 import hashlib
 import logging
 from typing import Any, Dict, List, Optional, Tuple
@@ -10,6 +11,8 @@ from src.database.conexdb import gestionar_conexion
 from src.database.establecimientos import insertar_establecimiento
 from src.database.transacciones import (
     existe_transaccion,
+    obtener_detalle_ticket_revision,
+    guardar_revision_ticket as _guardar_revision_ticket,
     insertar_linea,
     insertar_transaccion,
     obtener_id_transaccion_por_hash,
@@ -23,9 +26,64 @@ from src.utils.logger import logger_personalizado
 logger: logging.Logger = logger_personalizado('sv-tickets', 'tickets.log')
 
 TOLERANCIA_CUADRE: float = 0.05
+TOLERANCIA_CUADRE_DECIMAL: Decimal = Decimal('0.05')
 
 
 ## -- ## -- ## -- ## --| FUNCIONES |-- ## -- ## -- ## -- ##
+#----| Obtener ticket por revisar
+def obtener_ticket_revision(
+        id_transaccion: int) -> Optional[Dict[str, Any]]:
+    """Obtiene el ticket y las líneas si todavía requieren revisión."""
+    return obtener_detalle_ticket_revision(id_transaccion)
+
+
+#----| Guardar correcciones del ticket
+def corregir_ticket_revision(
+        id_transaccion: int,
+        importe_total: Decimal,
+        cambios_lineas: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    """Valida las correcciones y conserva la tolerancia de cuadre existente."""
+    if not importe_total.is_finite() or importe_total < 0:
+        raise ValueError('El total debe ser un importe válido no negativo')
+    if importe_total.as_tuple().exponent < -2:
+        raise ValueError('El total no puede tener más de dos decimales')
+    ids_lineas: set[int] = set()
+    for linea in cambios_lineas:
+        id_linea = int(linea['id_linea'])
+        nombre = str(linea['nombre_original_ticket']).strip()
+        importe = Decimal(str(linea['importe_linea']))
+        cantidad = Decimal(str(linea['cantidad']))
+        unidad_medida = linea['unidad_medida']
+        if id_linea in ids_lineas:
+            raise ValueError('Una línea no puede corregirse dos veces')
+        if not nombre or len(nombre) > 255:
+            raise ValueError('El texto de la línea no es válido')
+        if not importe.is_finite() or importe < 0:
+            raise ValueError('El importe de línea debe ser no negativo')
+        if importe.as_tuple().exponent < -2:
+            raise ValueError(
+                'El importe de línea no puede tener más de dos decimales',
+            )
+        if (
+            not cantidad.is_finite()
+            or cantidad <= 0
+            or cantidad.as_tuple().exponent < -3
+        ):
+            raise ValueError('La cantidad debe ser positiva y válida')
+        if unidad_medida not in (None, 'kg', 'g', 'l', 'ml', 'ud'):
+            raise ValueError('La unidad de línea no es válida')
+        linea['nombre_original_ticket'] = nombre
+        linea['importe_linea'] = importe
+        linea['cantidad'] = cantidad
+        ids_lineas.add(id_linea)
+    return _guardar_revision_ticket(
+        id_transaccion,
+        importe_total,
+        cambios_lineas,
+        TOLERANCIA_CUADRE_DECIMAL,
+    )
+
+
 #----| Procesar ticket
 def procesar_ticket(
         imagen_base64: str,

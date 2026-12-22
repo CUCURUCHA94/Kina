@@ -162,6 +162,10 @@ Módulo de acceso a datos para transacciones y líneas de ticket bajo el esquema
 
 `listar_transacciones_revisar`: Devuelve hasta `limite` transacciones con `estado = 'revisar'`, incluyendo el nombre del establecimiento mediante `LEFT JOIN`, ordenadas de más recientes a más antiguas.
 
+`obtener_detalle_ticket_revision`: Devuelve los datos de un ticket aún en revisión y sus líneas guardadas.
+
+`guardar_revision_ticket`: Bloquea el ticket y sus líneas, guarda las correcciones y actualiza en la misma transacción los precios derivados y el estado según la tolerancia recibida, sin modificar su hash.
+
 `listar_lineas_pendientes`: Devuelve hasta `limite` líneas sin `id_producto` asignado junto con el `id_establecimiento` de su transacción, ordenadas por `id_linea`.
 
 `asignar_producto_a_lineas`: Asigna en bloque `id_producto` e `id_alias` a todas las líneas indicadas en `ids_lineas` (si la lista no está vacía) y devuelve el número de filas modificadas.

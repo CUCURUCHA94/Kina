@@ -28,6 +28,7 @@ from src.bot.handler import (
     cmd_revisar,
     cmd_start,
     cmd_verificado,
+    manejar_callback_revision_ticket,
     manejar_foto,
     reintentar_pendientes_job,
 )
@@ -127,6 +128,11 @@ def main() -> None:
     )
     aplicacion.add_handler(
         MessageHandler(filters.PHOTO & ~filters.COMMAND, manejar_foto),
+    )
+    aplicacion.add_handler(
+        CallbackQueryHandler(
+            manejar_callback_revision_ticket, pattern=r'^rt:',
+        ),
     )
     aplicacion.add_handler(
         CallbackQueryHandler(manejar_callback_menu, pattern=r'^m:'),

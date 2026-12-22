@@ -127,7 +127,7 @@ def test_ficha_sin_medida_deja_navegacion_al_final():
     teclado = editar.await_args.args[2]
     assert [[boton.text for boton in fila]
             for fila in teclado.inline_keyboard][-1] == [
-        '🏠 Menú', '⬅️ Volver',
+        '🏠 Menú', '‹ Volver',
     ]
     assert [[boton.callback_data for boton in fila]
             for fila in teclado.inline_keyboard][-1] == [
@@ -172,6 +172,18 @@ def test_clasificar_reutiliza_el_resumen_del_comando():
     clasificar.assert_awaited_once_with()
     assert query.edit_message_text.await_args.args[0] == 'Resumen mock'
     assert query.edit_message_text.await_args.kwargs['reply_markup'].inline_keyboard[0][0].callback_data == 'm:home'
+
+
+def test_menu_revisar_abre_lista_interactiva_de_tickets():
+    update, query = update_callback('m:review')
+    context = fake(user_data={})
+    with patch.object(
+        acciones, 'mostrar_tickets_revisar', AsyncMock(),
+    ) as mostrar:
+        ejecutar(menu.manejar_callback_menu(update, context))
+
+    mostrar.assert_awaited_once_with(query, user_data=context.user_data)
+    query.edit_message_text.assert_not_awaited()
 
 
 def test_mas_barato_del_menu_muestra_coincidencias_seleccionables():
